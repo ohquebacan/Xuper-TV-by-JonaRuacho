@@ -166,7 +166,7 @@ int main(int argc,char** argv){
         if(view.poll_images())redraw=true;
         if(redraw){view.favorite=!catalog.entries.empty()&&saved.contains(catalog.entries[std::min(selected,catalog.entries.size()-1)]);
             {xs::Entry asset;view.wish_state=wish_target(asset)?(saved.wished(asset)?1:0):-1;}if(info_page==1)view.donation();else if(info_page==2)view.about();else if(info_page==3)view.themes(theme_sel,theme_saved);else view.draw(catalog,selected,status,full_memory);redraw=false;}
-        bool up=false,down=false,left=false,right=false,play=false,reload=false,login=autoload,search=false,back=false,next=false,previous=false,toggle_favorite=false;int nav_action=-1;autoload=false;SDL_Event event;
+        bool up=false,down=false,left=false,right=false,play=false,reload=false,login=autoload,search=false,back=false,next=false,previous=false,toggle_favorite=false,section_next=false,section_prev=false;int nav_action=-1;autoload=false;SDL_Event event;
         while(SDL_PollEvent(&event)){
             if(event.type==SDL_QUIT)running=false;
             if(event.type==SDL_WINDOWEVENT)redraw=true;
@@ -193,6 +193,8 @@ int main(int argc,char** argv){
                     case SDLK_b:back=true;break;
                     case SDLK_PAGEDOWN:next=true;break;
                     case SDLK_PAGEUP:previous=true;break;
+                    case SDLK_e:section_next=true;break;
+                    case SDLK_q:section_prev=true;break;
                 }
             }
         }
@@ -202,18 +204,21 @@ int main(int argc,char** argv){
         up|=(buttons&(HidNpadButton_Up|HidNpadButton_StickLUp))!=0;down|=(buttons&(HidNpadButton_Down|HidNpadButton_StickLDown))!=0;
         left|=(buttons&(HidNpadButton_Left|HidNpadButton_StickLLeft))!=0;right|=(buttons&(HidNpadButton_Right|HidNpadButton_StickLRight))!=0;
         toggle_favorite|=(buttons&HidNpadButton_StickR)!=0;if(buttons&HidNpadButton_Minus)nav_action=5;
-        play|=(buttons&HidNpadButton_A)!=0;reload|=(buttons&HidNpadButton_ZL)!=0;search|=(buttons&HidNpadButton_X)!=0;
+        play|=(buttons&HidNpadButton_A)!=0;search|=(buttons&HidNpadButton_X)!=0;
         login|=(buttons&HidNpadButton_Y)!=0;
         back|=(buttons&HidNpadButton_B)!=0;
-        next|=(buttons&HidNpadButton_R)!=0;previous|=(buttons&HidNpadButton_L)!=0;
+        // L / R: previous / next section from any screen. ZL / ZR: previous / next page (rows on Inicio).
+        section_next|=(buttons&HidNpadButton_R)!=0;section_prev|=(buttons&HidNpadButton_L)!=0;
+        next|=(buttons&HidNpadButton_ZR)!=0;previous|=(buttons&HidNpadButton_ZL)!=0;
         {const u64 held=padGetButtons(&pad)&dir_mask;const Uint32 now=SDL_GetTicks();
             if(held!=hold_dir){hold_dir=held;hold_start=now;last_repeat=now;}
             else if(held&&now-hold_start>380&&now-last_repeat>=90){last_repeat=now;
                 up|=(held&(HidNpadButton_Up|HidNpadButton_StickLUp))!=0;down|=(held&(HidNpadButton_Down|HidNpadButton_StickLDown))!=0;
                 left|=(held&(HidNpadButton_Left|HidNpadButton_StickLLeft))!=0;right|=(held&(HidNpadButton_Right|HidNpadButton_StickLRight))!=0;}}
 #endif
-        // On Inicio, L / R jump straight to the previous / next section (Mi lista / TV en vivo).
-        if(catalog.title=="Inicio"&&view.nav_focus<0&&nav_action<0&&(next||previous)){nav_action=next?1:xs::View::tab_count-1;next=previous=false;}
+        // Sections in tab order (Inicio, TV en vivo, Peliculas, Series, Favoritos, Recientes, Mi lista), wrapping around.
+        if(!info_page&&nav_action<0&&(section_next||section_prev)){const int n=xs::View::tab_count,base=view.nav_focus>=0?view.nav_focus:view.active_nav;
+            nav_action=(base+(section_next?1:n-1))%n;view.nav_focus=-1;}
         // Temas: the d-pad applies each theme live; A saves, B restores, X toggles pure black.
         if(info_page==3){
             int sel=theme_sel;bool oled=view.oled_on;

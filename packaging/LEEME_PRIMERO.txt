@@ -14,7 +14,7 @@ device_state.json, playback_state.json, library_state.json ni sus copias .bak.
 El paquete no contiene esos archivos personales y no los sobrescribe.
 
 Favoritos: selecciona un canal y presiona el stick derecho (R3), o toca Favorito.
-X busca canales/peliculas/series. Y Inicio. B volver. A abrir. L/R pagina.
+X busca canales/peliculas/series. Y Inicio. B volver. A abrir. L/R cambia de seccion (Inicio, TV en vivo, Peliculas, Series...). ZL/ZR cambia de pagina.
 Menos abre Recientes. En video: A pausa; X/+ opciones; B salir del video.
 
 Codigo: https://github.com/ohquebacan/Xuper-TV-by-JonaRuacho

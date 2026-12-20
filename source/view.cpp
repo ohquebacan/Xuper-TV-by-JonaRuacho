@@ -394,9 +394,9 @@ void View::draw(const Catalog& c,size_t selected,const std::string& status,bool 
     poll_images();hits.clear();background();
     const bool home=is_home(c);
     if(home){draw_home(c,selected);
-        footer(status,{{"A","Abrir"},{"B","Volver"},{"X","Buscar"},{"L / R","Seccion"},{"-","Recientes"},{"+","Salir"}});}
+        footer(status,{{"A","Abrir"},{"B","Volver"},{"X","Buscar"},{"L / R","Sección"},{"ZL / ZR","Fila"},{"+","Salir"}});}
     else{draw_grid(c,selected,full_memory);
-        footer(status,{{"A","Abrir"},{"B","Volver"},{"X","Buscar"},{"R3","Favorito"},{"L / R","Pagina"},{"+","Salir"}});}
+        footer(status,{{"A","Abrir"},{"B","Volver"},{"X","Buscar"},{"R3","Favorito"},{"L / R","Sección"},{"ZL / ZR","Página"},{"+","Salir"}});}
     top_bar(home);
     SDL_RenderPresent(renderer);
 }
