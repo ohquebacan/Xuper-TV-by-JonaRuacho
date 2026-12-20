@@ -1,4 +1,4 @@
-XuperTV NX 0.14.3 - Instalacion para Nintendo Switch
+XuperTV NX 0.15.0 - Instalacion para Nintendo Switch
 
 1. Descomprime el ZIP. Copia la carpeta switch completa a la raiz de la SD.
 2. Abre hbmenu con memoria completa: manten R al iniciar un juego.
@@ -18,7 +18,7 @@ X busca canales/peliculas/series. Y Inicio. B volver. A abrir. L/R pagina.
 Menos abre Recientes. En video: A pausa; X/+ opciones; B salir del video.
 
 Codigo: https://github.com/ohquebacan/Xuper-TV-by-JonaRuacho
-Basado en el proyecto original de Jona Ruacho (licencia MIT).
-La interfaz 0.14 y el arranque 0.14.1 necesitan validacion en Switch.
-La 0.14.3 corrige la lentitud progresiva al ver series (validado en Switch).
-La 0.14.3 corrige subtitulos, agrega Recientes y quita el apartado de apoyo.
+Creditos y licencias: en la app, Inicio > Explorar > Acerca de.
+La 0.15.0 trae un nuevo Inicio con banner, barra de botones abajo y los
+apartados Apoyar y Acerca de. Requiere validacion en Switch.
+La 0.14.3 corrigio la lentitud progresiva al ver series y los subtitulos.

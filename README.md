@@ -1,7 +1,7 @@
 # XuperTV NX
 
 Cliente homebrew nativo para Nintendo Switch. Proyecto comunitario en C++17,
-libnx, SDL2 y libmpv. Version del codigo: **0.14.3**.
+libnx, SDL2 y libmpv. Version del codigo: **0.15.0**.
 
 ## Descargar para usar en Switch
 
@@ -19,6 +19,10 @@ no necesitas compilar ni configurar desde una APK para este paquete.
 - Audio, subtitulos, fuentes/calidades y navegacion de episodios segun los
   datos y formatos compatibles que entregue el servicio.
 - Recientes: lo ultimo que viste y el capitulo y minuto donde te quedaste.
+- Nuevo Inicio (0.15): banner de "Continua viendo", filas con portadas y botones
+  del control siempre visibles abajo.
+- Apoyar: aportacion voluntaria a quien mantiene esta version. Se configura en
+  `include/support_info.hpp` y el QR se genera con `tools/make_donation_qr.py`.
 
 El usuario confirma reproduccion de TV, peliculas y series con la base 0.13.
 La interfaz 0.14 paso pruebas locales; requiere validacion en consola. Consulta
@@ -92,5 +96,6 @@ La licencia del cliente no cambia las obligaciones de esas bibliotecas. Antes
 de distribuir un binario enlazado, revisa las licencias y fuentes de la variante
 exacta de libmpv/FFmpeg y demas dependencias que hayas utilizado.
 
-Fork comunitario, basado en el proyecto original de Jona Ruacho (licencia MIT). No es una aplicacion oficial de Nintendo ni del
+Los creditos del proyecto original estan en la pantalla Acerca de de la app y en
+[LICENSE](LICENSE). No es una aplicacion oficial de Nintendo ni del
 proveedor Android. No se publica la APK ni sus bibliotecas propietarias.

@@ -1,7 +1,7 @@
 TARGET := xuperswitch
 APP_TITLE := XuperTV NX
 APP_AUTHOR := Comunidad XuperTV NX
-APP_VERSION := 0.14.3
+APP_VERSION := 0.15.0
 
 ifeq ($(strip $(DEVKITPRO)),)
 $(error Instala devkitPro y abre su terminal MSYS2; falta DEVKITPRO)

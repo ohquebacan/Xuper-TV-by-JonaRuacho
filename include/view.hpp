@@ -7,6 +7,7 @@
 #include <memory>
 #include <vector>
 #include <utility>
+#include <initializer_list>
 namespace xs {
 class View {
 public:
@@ -17,6 +18,8 @@ public:
     bool open(std::string& error);
     void draw(const Catalog& catalog,size_t selected,const std::string& status,bool full_memory);
     void splash(const std::string& status);
+    void donation(); // Apoyar: datos de include/support_info.hpp
+    void about();    // Acerca de: version y creditos
     bool poll_images(){return images&&images->poll();}
     int columns(const Catalog& catalog)const;
     int page_size(const Catalog& catalog)const;
@@ -27,7 +30,7 @@ public:
     int hit(const Catalog& catalog,size_t selected,int x,int y)const;
     void close();~View(){close();}
 private:
-    TTF_Font *small=nullptr,*large=nullptr,*heading=nullptr;
+    TTF_Font *small=nullptr,*large=nullptr,*heading=nullptr,*display=nullptr,*tiny=nullptr;
     std::unique_ptr<Artwork> images;
     SDL_Rect tabs[tab_count]{};
     std::vector<std::pair<SDL_Rect,int>> hits;
@@ -37,9 +40,12 @@ private:
     void round(SDL_Rect r,int radius,SDL_Color color);
     void glow(SDL_Rect r,int radius);
     void progress_bar(SDL_Rect r,double value,SDL_Color fill);
-    void background();void brand(int x,int y,bool big=false);
-    void top_bar();void footer(const std::string& status,const std::string& hints);
+    void background();void brand(int x,int y,bool big=false);int brand_width(bool big=false);
+    int glyph(int x,int y,const char* key);
+    void top_bar(bool overlay);
+    void footer(const std::string& status,std::initializer_list<std::pair<const char*,const char*>> hints);
     void draw_home(const Catalog& c,size_t selected);
+    void draw_hero(const Catalog& c,size_t start,size_t len,size_t selected,int top,bool content);
     void draw_grid(const Catalog& c,size_t selected,bool full_memory);
     void draw_wide_card(const Entry& e,SDL_Rect r,bool chosen);
     bool image(const std::string& url,const std::string& key,SDL_Rect bounds,bool cover=false);

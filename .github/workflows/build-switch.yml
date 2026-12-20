@@ -27,6 +27,6 @@ jobs:
           cp xuperswitch.nro xuperswitch.nacp dist/
       - uses: actions/upload-artifact@v4
         with:
-          name: XuperTV-NX-0.14.3-Switch
+          name: XuperTV-NX-0.15.0-Switch
           path: dist/*
           if-no-files-found: error
