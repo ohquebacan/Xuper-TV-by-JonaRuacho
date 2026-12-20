@@ -1,4 +1,5 @@
 #include "artwork.hpp"
+#include "http_share.hpp"
 #include <curl/curl.h>
 #include <png.h>
 #include <jpeglib.h>
@@ -11,6 +12,7 @@
 #include <mutex>
 #include <condition_variable>
 #include <deque>
+#include <vector>
 #include <map>
 #include <set>
 #include <dirent.h>
@@ -63,21 +65,22 @@ static SDL_Surface* decode(const std::string& bytes){
         if(small){SDL_BlitScaled(surface,nullptr,small,nullptr);SDL_FreeSurface(surface);surface=small;}
     }return surface;
 }
-static void trim_cache(){
+static std::mutex cache_mutex; // several download threads write the disk cache
+static void trim_cache(){std::lock_guard<std::mutex> hold(cache_mutex);
     DIR* d=opendir(directory);if(!d)return;struct Item{std::string path;time_t time;size_t size;};std::vector<Item> files;size_t total=0;
     while(auto* e=readdir(d)){std::string name=e->d_name;if(name.size()!=20||name.substr(16)!=".img")continue;struct stat st{};const auto p=std::string(directory)+name;if(stat(p.c_str(),&st)==0&&S_ISREG(st.st_mode)){files.push_back({p,st.st_mtime,static_cast<size_t>(st.st_size)});total+=st.st_size;}}closedir(d);
     std::sort(files.begin(),files.end(),[](const Item& a,const Item& b){return a.time<b.time;});size_t count=files.size();
     for(const auto& f:files){if(total<=64*1024*1024&&count<=256)break;if(std::remove(f.path.c_str())==0){total-=f.size;--count;}}
 }
 struct Artwork::Impl {
-    SDL_Renderer* renderer;std::mutex mutex;std::condition_variable wake;bool stop=false;std::thread worker;
+    SDL_Renderer* renderer;std::mutex mutex;std::condition_variable wake;bool stop=false;std::vector<std::thread> workers;
     struct Job{std::string url,key;};struct Ready{std::string key;SDL_Surface* surface;};
     struct Texture{SDL_Texture* value;uint64_t used;};
     std::deque<Job> jobs;std::deque<Ready> ready;std::set<std::string> pending,failed;std::map<std::string,Texture> textures;uint64_t clock=0;
-    explicit Impl(SDL_Renderer* r):renderer(r){mkdir(directory,0777);worker=std::thread([this]{run();});}
+    explicit Impl(SDL_Renderer* r):renderer(r){mkdir(directory,0777);http_share();for(int i=0;i<3;++i)workers.emplace_back([this]{run();});} // three downloads at a time
     static int progress(void* self,curl_off_t,curl_off_t,curl_off_t,curl_off_t){auto* p=static_cast<Impl*>(self);std::lock_guard<std::mutex> lock(p->mutex);return p->stop?1:0;}
     void run(){
-        curl_global_init(CURL_GLOBAL_DEFAULT);
+        curl_global_init(CURL_GLOBAL_DEFAULT);CURL* c=nullptr; // one persistent handle per thread keeps its connections open
         while(true){Job j;{std::unique_lock<std::mutex> lock(mutex);wake.wait(lock,[&]{return stop||!jobs.empty();});if(stop)break;j=jobs.front();jobs.pop_front();}
             // Pictures that ship inside the app (romfs:/icons/...): read them directly, never cached on the SD.
             if(j.url.rfind("romfs:/",0)==0){
@@ -94,7 +97,7 @@ struct Artwork::Impl {
             }
             SDL_Surface* surface=decode(bytes);
             if(!surface&&!j.url.empty()){
-                bytes.clear();auto* c=curl_easy_init();if(c){
+                bytes.clear();if(!c)c=curl_easy_init();else curl_easy_reset(c);if(c){if(CURLSH* share=http_share())curl_easy_setopt(c,CURLOPT_SHARE,share);
                     curl_easy_setopt(c,CURLOPT_URL,j.url.c_str());curl_easy_setopt(c,CURLOPT_CONNECTTIMEOUT,4L);curl_easy_setopt(c,CURLOPT_TIMEOUT,8L);
                     curl_easy_setopt(c,CURLOPT_WRITEFUNCTION,receive);curl_easy_setopt(c,CURLOPT_WRITEDATA,&bytes);curl_easy_setopt(c,CURLOPT_ACCEPT_ENCODING,"");
                     curl_easy_setopt(c,CURLOPT_SSL_VERIFYPEER,1L);curl_easy_setopt(c,CURLOPT_SSL_VERIFYHOST,2L);
@@ -108,15 +111,15 @@ struct Artwork::Impl {
                     curl_easy_setopt(c,CURLOPT_PROTOCOLS,CURLPROTO_HTTP|CURLPROTO_HTTPS);curl_easy_setopt(c,CURLOPT_REDIR_PROTOCOLS,j.url.rfind("https://",0)==0?CURLPROTO_HTTPS:CURLPROTO_HTTP|CURLPROTO_HTTPS);
 #endif
                     curl_easy_setopt(c,CURLOPT_NOPROGRESS,0L);curl_easy_setopt(c,CURLOPT_XFERINFOFUNCTION,progress);curl_easy_setopt(c,CURLOPT_XFERINFODATA,this);
-                    long code=0;const auto rc=curl_easy_perform(c);curl_easy_getinfo(c,CURLINFO_RESPONSE_CODE,&code);curl_easy_cleanup(c);
+                    long code=0;const auto rc=curl_easy_perform(c);curl_easy_getinfo(c,CURLINFO_RESPONSE_CODE,&code);
                     if(rc==CURLE_OK&&code==200)surface=decode(bytes);
                 }
                 if(surface){const auto tmp=path+".tmp";std::ofstream f(tmp,std::ios::binary);f.write(bytes.data(),bytes.size());f.close();if(f.good()){std::remove(path.c_str());std::rename(tmp.c_str(),path.c_str());}trim_cache();}
             }
             {std::lock_guard<std::mutex> lock(mutex);ready.push_back({j.key,surface});}
-        }curl_global_cleanup();
+        }if(c)curl_easy_cleanup(c);curl_global_cleanup();
     }
-    ~Impl(){ {std::lock_guard<std::mutex> lock(mutex);stop=true;}wake.notify_all();worker.join();for(auto& p:ready)if(p.surface)SDL_FreeSurface(p.surface);for(auto& p:textures)SDL_DestroyTexture(p.second.value);}
+    ~Impl(){ {std::lock_guard<std::mutex> lock(mutex);stop=true;}wake.notify_all();for(auto& w:workers)w.join();for(auto& p:ready)if(p.surface)SDL_FreeSurface(p.surface);for(auto& p:textures)SDL_DestroyTexture(p.second.value);}
 };
 Artwork::Artwork(SDL_Renderer* r):impl(new Impl(r)){}
 Artwork::~Artwork()=default;
@@ -125,7 +128,7 @@ SDL_Texture* Artwork::get(const std::string& url,const std::string& key){
     const auto i=p.textures.find(key);if(i!=p.textures.end()){i->second.used=++p.clock;return i->second.value;}
     const bool bundled=url.rfind("romfs:/icons/",0)==0&&url.find("..")==std::string::npos; // icons shipped in the app
     if(!bundled&&!url.empty()&&(!valid_source(url)||(url.rfind("http://",0)!=0&&url.rfind("https://",0)!=0)))return nullptr;
-    std::lock_guard<std::mutex> lock(p.mutex);if(p.failed.count(key)||p.pending.count(key)||p.jobs.size()>=20)return nullptr;
+    std::lock_guard<std::mutex> lock(p.mutex);if(p.failed.count(key)||p.pending.count(key)||p.jobs.size()>=40)return nullptr;
     p.pending.insert(key);p.jobs.push_back({url,key});p.wake.notify_one();return nullptr;
 }
 bool Artwork::poll(){auto& p=*impl;std::deque<Impl::Ready> ready;{std::lock_guard<std::mutex> lock(p.mutex);ready.swap(p.ready);}

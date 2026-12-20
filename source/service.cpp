@@ -1,3 +1,5 @@
+#include "http_share.hpp"
+#include <mutex>
 #include "service.hpp"
 #include "codec.hpp"
 #include "ranger_codec.hpp"
@@ -45,7 +47,13 @@ static bool request(const std::string& url,const std::string* post,const Json& c
     const bool resolver=!post&&!follow_get&&!ranger_id.empty();
     if(!valid_source(url)||(url.rfind("https://",0)!=0&&!(resolver&&url.rfind("http://",0)==0))){error="El adaptador requiere HTTPS valido.";return false;}
     if(resolver)trace(url.rfind("https://",0)==0?"ranger:transport_https":"ranger:transport_http");
-    CURL* curl=curl_easy_init();if(!curl){error="No se pudo iniciar HTTP.";return false;}
+    // One persistent handle for service requests (they never overlap): its open connection to the
+    // portal is reused, so most requests skip the TCP + TLS setup. Reset clears the previous options.
+    static std::mutex handle_mutex;static CURL* handle=nullptr;
+    std::lock_guard<std::mutex> hold(handle_mutex);
+    if(!handle){http_share();handle=curl_easy_init();}else curl_easy_reset(handle);
+    CURL* curl=handle;if(!curl){error="No se pudo iniciar HTTP.";return false;}
+    if(CURLSH* share=http_share())curl_easy_setopt(curl,CURLOPT_SHARE,share);
     Buffer response;curl_slist* headers=nullptr;
     curl_easy_setopt(curl,CURLOPT_URL,url.c_str());
     curl_easy_setopt(curl,CURLOPT_ACCEPT_ENCODING,"");
@@ -96,7 +104,7 @@ static bool request(const std::string& url,const std::string* post,const Json& c
         char stage[160];std::snprintf(stage,sizeof(stage),"ranger:http status=%ld curl=%d bytes=%zu shape=%s edge=%s",status,static_cast<int>(rc),response.data.size(),shape,edge);
         trace(stage);
     }
-    curl_slist_free_all(headers);curl_easy_cleanup(curl);
+    curl_slist_free_all(headers);curl_easy_setopt(curl,CURLOPT_HTTPHEADER,nullptr);
     if(rc!=CURLE_OK){error=response.too_large?"Respuesta demasiado grande.":std::string("Conexion: ")+curl_easy_strerror(rc);return false;}
     if(status!=200){error="Servidor respondio HTTP "+std::to_string(status);return false;}
     body=std::move(response.data);return true;

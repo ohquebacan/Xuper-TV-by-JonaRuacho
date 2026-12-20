@@ -126,7 +126,7 @@ int main(int argc,char** argv){
         e.artwork=xs::channel_logo(e.title);if(!e.artwork.empty())e.artwork_cache=xs::artwork_key(e.artwork);}};
     // Inicio data, loaded once after the catalog: featured titles for the banner, the newest movies
     // and series (a "2026" / "Estrenos" / "Popular" category when the service has one) and popular channels.
-    std::vector<xs::Entry> featured,new_movies,new_series,live_popular;bool featured_loaded=false;
+    std::vector<xs::Entry> featured,new_movies,new_series,live_popular,prefetch;bool featured_loaded=false;
     auto pick=[](const std::vector<xs::Entry>& list,std::initializer_list<const char*> prefer)->const xs::Entry*{
         for(const char* want:prefer)for(const auto& e:list)if((e.kind==xs::EntryKind::VodCategory||e.kind==xs::EntryKind::Category)&&xs::logo_key(e.title).find(want)!=std::string::npos)return &e;
         for(const auto& e:list)if(e.kind==xs::EntryKind::VodCategory||e.kind==xs::EntryKind::Category)return &e;
@@ -137,6 +137,7 @@ int main(int argc,char** argv){
             auto section=std::find_if(root_catalog.entries.begin(),root_catalog.entries.end(),[&](const xs::Entry& e){return e.kind==xs::EntryKind::Section&&e.program_type==type;});
             if(section==root_catalog.entries.end())continue;
             const auto cats=xs::service_browse(session,*section);if(!cats.ok)continue;
+            for(const auto& e:cats.catalog.entries)if(e.kind==xs::EntryKind::VodCategory)prefetch.push_back(e); // covers fetched in the background
             const xs::Entry* cat=pick(cats.catalog.entries,{"estreno","2026","nuevo","novedad","reciente","2025","popular"});if(!cat)continue;
             const auto list=xs::service_browse(session,*cat);if(!list.ok)continue;
             auto& out=type[0]=='1'?new_movies:new_series;
@@ -319,15 +320,25 @@ int main(int argc,char** argv){
             std::lock_guard<std::mutex> lock(preview_mutex);
             if(r.ok){previews[job.key]={static_cast<long>(std::time(nullptr)),found};save_previews();}
         }});
+    // After sign-in every movie and series category asks for its covers in the background, so the
+    // Peliculas and Series tabs are ready (or nearly) when opened.
+    auto queue_previews=[&](const std::vector<xs::Entry>& list){
+        if(!session)return;std::lock_guard<std::mutex> lock(preview_mutex);
+        for(const auto& e:list){if(e.column_id<0)continue;const std::string key=e.program_type+":"+std::to_string(e.column_id);
+            if(previews.count(key)||!preview_asked.insert(key).second)continue;xs::Entry page=e;page.page=1;preview_jobs.push_back({session,page,key});}
+        preview_wake.notify_one();};
     // Fills the covers of the category cards on screen, asking the worker for the missing ones.
     auto fill_previews=[&]()->bool{
         if(!session||catalog.entries.empty()||catalog.entries[0].kind!=xs::EntryKind::VodCategory)return false;
         bool changed=false;std::lock_guard<std::mutex> lock(preview_mutex);
-        for(auto& e:catalog.entries){if(e.kind!=xs::EntryKind::VodCategory||!e.previews.empty()||e.column_id<0)continue;
+        for(auto it=catalog.entries.rbegin();it!=catalog.entries.rend();++it){auto& e=*it; // backwards: the first cards end up first in line
+            if(e.kind!=xs::EntryKind::VodCategory||!e.previews.empty()||e.column_id<0)continue;
             const std::string key=e.program_type+":"+std::to_string(e.column_id);
             const auto found=previews.find(key);
             if(found!=previews.end()){if(!found->second.second.empty()){e.previews=found->second.second;changed=true;}continue;}
-            if(preview_asked.insert(key).second){xs::Entry page=e;page.page=1;preview_jobs.push_back({session,page,key});preview_wake.notify_one();}}
+            if(preview_asked.insert(key).second){xs::Entry page=e;page.page=1;preview_jobs.push_front({session,page,key});preview_wake.notify_one();}
+            else{auto queued=std::find_if(preview_jobs.begin(),preview_jobs.end(),[&](const PreviewJob& j){return j.key==key;}); // on screen: move to the front
+                if(queued!=preview_jobs.begin()&&queued!=preview_jobs.end()){PreviewJob job=*queued;preview_jobs.erase(queued);preview_jobs.push_front(std::move(job));}}}
         return changed;};
     while(running){
 #ifdef __SWITCH__
@@ -429,7 +440,7 @@ int main(int argc,char** argv){
             if(session&&root_catalog.entries.empty()){
                 xs::BrowseResult result;load([&]{result=xs::service_root(session);},"Reintentando carga del catalogo...");status=result.status;if(result.ok)root_catalog=std::move(result.catalog);
             }
-            if(session&&!featured_loaded&&!root_catalog.entries.empty())load([&]{load_featured();},"Preparando tu inicio...",true);
+            if(session&&!featured_loaded&&!root_catalog.entries.empty()){load([&]{load_featured();},"Preparando tu inicio...",true);queue_previews(prefetch);}
             if(session){catalog=home();if(!root_catalog.entries.empty())status="Elige que quieres ver. X: buscar en todo el catalogo.";else status+=" Pulsa Y para reintentar el catalogo.";}else {catalog.title="Sin conexion";status+=" Pulsa Y para reintentar.";}
             selected=0;history.clear();view.active_nav=0;view.nav_focus=-1;redraw=true;
         }

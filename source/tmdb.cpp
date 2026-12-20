@@ -4,6 +4,7 @@
 #include <cctype>
 #include <cstdlib>
 #include <curl/curl.h>
+#include "http_share.hpp"
 #include <cstdio>
 #include <ctime>
 #include <fstream>
@@ -34,6 +35,7 @@ std::string api_key(){
 size_t receive(char* p,size_t s,size_t n,void* out){auto* b=static_cast<std::string*>(out);if(b->size()+s*n>256*1024)return 0;b->append(p,s*n);return s*n;}
 bool get(const std::string& url,std::string& body){
     CURL* c=curl_easy_init();if(!c)return false;
+    if(CURLSH* share=http_share())curl_easy_setopt(c,CURLOPT_SHARE,share);
     curl_easy_setopt(c,CURLOPT_URL,url.c_str());curl_easy_setopt(c,CURLOPT_CONNECTTIMEOUT,4L);curl_easy_setopt(c,CURLOPT_TIMEOUT,6L);
     curl_easy_setopt(c,CURLOPT_WRITEFUNCTION,receive);curl_easy_setopt(c,CURLOPT_WRITEDATA,&body);curl_easy_setopt(c,CURLOPT_ACCEPT_ENCODING,"");
     curl_easy_setopt(c,CURLOPT_SSL_VERIFYPEER,1L);curl_easy_setopt(c,CURLOPT_SSL_VERIFYHOST,2L);
