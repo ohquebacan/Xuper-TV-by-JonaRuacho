@@ -17,7 +17,7 @@ Favoritos: selecciona un canal y presiona el stick derecho (R3), o toca Favorito
 X busca canales/peliculas/series. Y Inicio. B volver. A abrir. L/R pagina.
 Menos abre Recientes. En video: A pausa; X/+ opciones; B salir del video.
 
-Codigo: https://github.com/samuel3mn2/Xuper-TV-by-JonaRuacho
+Codigo: https://github.com/ohquebacan/Xuper-TV-by-JonaRuacho
 Basado en el proyecto original de Jona Ruacho (licencia MIT).
 La interfaz 0.14 y el arranque 0.14.1 necesitan validacion en Switch.
 La 0.14.3 corrige la lentitud progresiva al ver series (validado en Switch).

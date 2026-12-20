@@ -5,7 +5,7 @@ libnx, SDL2 y libmpv. Version del codigo: **0.14.3**.
 
 ## Descargar para usar en Switch
 
-Ve a [**Releases**](https://github.com/samuel3mn2/Xuper-TV-by-JonaRuacho/releases/latest) y descarga el ZIP terminado en **_Switch.zip**. Copia su
+Ve a [**Releases**](https://github.com/ohquebacan/Xuper-TV-by-JonaRuacho/releases/latest) y descarga el ZIP terminado en **_Switch.zip**. Copia su
 carpeta `switch` a la SD y abre hbmenu con memoria completa. Consulta
 [INSTALAR.md](INSTALAR.md). El primer inicio genera una identidad local propia;
 no necesitas compilar ni configurar desde una APK para este paquete.
