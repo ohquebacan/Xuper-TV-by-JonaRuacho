@@ -97,7 +97,7 @@ int main(int argc,char** argv){
     size_t selected=0;bool running=true,redraw=true,autoload=true;
     int info_page=0; // 1 Apoyar, 2 Acerca de, 3 Temas: full screen pages closed with B/A/Y or a touch
     int theme_sel=view.theme_index,theme_saved=view.theme_index;bool oled_saved=view.oled_on;
-    Uint32 last_input=0,last_rotate=0; // Inicio banner turns to the next featured title after 9 s without input
+    Uint32 last_input=0,last_rotate=0; // Inicio banner turns to the next featured title after 6 s without input
     xs::Catalog root_catalog;
     std::atomic<bool> cancel_task{false};std::atomic<size_t> task_done{0},task_total{0};
     std::shared_ptr<xs::ServiceSession> session;
@@ -428,7 +428,7 @@ int main(int argc,char** argv){
             nav_action=(base+(section_next?1:n-1))%n;view.nav_focus=-1;}
         {const Uint32 now=SDL_GetTicks();
             if(up||down||left||right||play||back||search||login||next||previous||section_next||section_prev||toggle_favorite||nav_action>=0)last_input=now;
-            if(!info_page&&catalog.title=="Inicio"&&featured.size()>1&&now-last_input>9000&&now-last_rotate>9000){
+            if(!info_page&&catalog.title=="Inicio"&&featured.size()>1&&now-last_input>6000&&now-last_rotate>6000){
                 last_rotate=now;++hero_index;const size_t keep=selected;catalog=home();selected=std::min(keep,catalog.entries.size()-1);redraw=true;}}
         // Temas: the d-pad applies each theme live; A saves, B restores, X toggles pure black.
         if(info_page==3){
@@ -534,6 +534,10 @@ int main(int argc,char** argv){
         }
         if(!catalog.entries.empty()){
             const size_t page=view.page_size(catalog);const bool rows=catalog.title=="Inicio";
+            // Inicio banner: Izq / Der change the featured title.
+            if((left||right)&&catalog.title=="Inicio"&&featured.size()>1&&selected==0&&!catalog.entries.empty()&&catalog.entries[0].group=="hero"){
+                const int n=static_cast<int>(featured.size());hero_index=((hero_index+(right?1:-1))%n+n)%n;catalog=home();selected=0;
+                last_rotate=SDL_GetTicks();left=right=false;redraw=true;}
             auto step=[&](int dx,int dy){const long to=view.move(catalog,selected,dx,dy);if(to<0)view.nav_focus=view.active_nav;else selected=static_cast<size_t>(to);redraw=true;};
             if(up)step(0,-1);if(down)step(0,1);if(left)step(-1,0);if(right)step(1,0);
             if(next){if(rows)step(0,1);else selected=std::min(selected+page,catalog.entries.size()-1);redraw=true;}

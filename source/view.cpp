@@ -301,7 +301,7 @@ void View::draw_hero(const Catalog& c,size_t start,size_t len,size_t selected,in
             for(int col=0;col<15;++col){const int half=(15-col)*9/15;SDL_RenderDrawLine(renderer,px+col,cy-half,px+col,cy+half);}}
         text(btn.x+24+icon,btn.y+(52-TTF_FontHeight(font))/2,caption,primary?on_accent:white,btn.w,font,30);
         hits.push_back({btn,static_cast<int>(start+k)});bx+=btn.w+12;}
-    if(featured){glyph(bx+8,below+46,"R3");text(bx+40,below+45,"Mi lista",muted,200,small);
+    if(featured){const int gw=glyph(bx+8,below+46,"R3");text(bx+8+gw+8,below+46+(22-TTF_FontHeight(small))/2,"Mi lista",muted,200,small);
         if(hero_count>1)for(int i=0;i<hero_count;++i){const bool on=i==hero_index%hero_count;round({hleft+i*16+(on?0:0)+(i>hero_index%hero_count?14:0),below+100,on?22:8,8},4,on?accent:mix(ink,white,0.3f));}}
 }
 void View::fill_circle(int cx,int cy,int r,SDL_Color color){round({cx-r,cy-r,2*r,2*r},r,color);}
@@ -738,7 +738,8 @@ void View::draw(const Catalog& c,size_t selected,const std::string& status,bool 
     poll_images();hits.clear();background();
     const bool home=is_home(c);
     if(home){draw_home(c,selected);
-        footer(status,{{"A","Abrir"},{"B","Volver"},{"X","Buscar"},{"L / R","Sección"},{"ZL / ZR","Fila"},{"+","Salir"}});}
+        if(selected==0&&hero_count>1)footer(status,{{"A","Ver"},{"Izq / Der","Destacado"},{"X","Buscar"},{"L / R","Sección"},{"ZL / ZR","Fila"},{"+","Salir"}});
+        else footer(status,{{"A","Abrir"},{"B","Volver"},{"X","Buscar"},{"L / R","Sección"},{"ZL / ZR","Fila"},{"+","Salir"}});}
     else{draw_grid(c,selected,full_memory);
         if(detail_view(c)&&season_ranges(c).size()>1)footer(status,{{"A","Reproducir"},{"B","Volver"},{"Izq / Der",season_count(c)>1?"Temporada":"Bloque"},{"X","Ir al episodio"},{"Y","Más reciente"},{"R3","Mi lista"},{"L / R","Sección"},{"+","Salir"}});
         else if(detail_view(c))footer(status,{{"A","Reproducir"},{"B","Volver"},{"X","Ir al episodio"},{"R3","Mi lista"},{"ZL / ZR","Página"},{"L / R","Sección"},{"+","Salir"}});
