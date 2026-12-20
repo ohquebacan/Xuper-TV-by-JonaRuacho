@@ -28,7 +28,10 @@ constexpr int gap=18,left=34;
 // Inicio: full-bleed banner, then rows of 16:9 cards.
 constexpr int hero_h=392,art_h=122,media_h=art_h+52,small_h=64,card_w=216,hgap=16,hleft=56,per_row=5,row_title=36,
     content_top=72,content_bottom=666,footer_top=676;
-int row_height(const Catalog& c,const Row& r){return r.title=="hero"?hero_h:row_title+(media_row(c,r)?media_h:small_h);}
+// Explorar: big colored tiles (TV en vivo, Peliculas, Series, Apoyar, Acerca de).
+bool explore_row(const Catalog& c,const Row& r){const auto k=c.entries[r.start].kind;
+    return k==EntryKind::LiveSection||k==EntryKind::Section||k==EntryKind::Donation||k==EntryKind::About;}
+int row_height(const Catalog& c,const Row& r){return r.title=="hero"?hero_h:row_title+(media_row(c,r)?media_h:explore_row(c,r)?art_h:small_h);}
 std::string plain_title(const Entry& e){std::string t=e.title;if(t.rfind("Reproducir: ",0)==0)t.erase(0,12);return t;}
 }
 bool View::open(std::string& error){
@@ -104,8 +107,8 @@ void View::top_bar(bool overlay){
     else{rect({0,0,1280,72},ink);rect({0,72,1280,1},line);}
     brand(hleft,19);
     for(int i=0;i<tab_count;++i){const SDL_Rect r=tabs[i];const bool active=active_nav==i,focus=nav_focus==i;
-        if(focus){glow(r,r.h/2);round(r,r.h/2,card_alt);}else if(active)round(r,r.h/2,glass);
-        text(r.x+14,r.y+(r.h-TTF_FontHeight(small))/2,nav[i],active||focus?white:muted,r.w,small,30);
+        if(focus){glow(r,r.h/2);round(r,r.h/2,white);}else if(active)round(r,r.h/2,glass);
+        text(r.x+14,r.y+(r.h-TTF_FontHeight(small))/2,nav[i],focus?ink:active?white:muted,r.w,small,30);
         hits.push_back({r,-2-i});}
     const int gx=1280-hleft-text_width("Buscar",small)-30;glyph(gx,25,"X");text(gx+30,24,"Buscar",muted,120,small);
 }
@@ -165,21 +168,55 @@ void View::draw_hero(const Catalog& c,size_t start,size_t len,size_t selected,in
     for(int y=0;y<110;++y){SDL_SetRenderDrawColor(renderer,ink.r,ink.g,ink.b,static_cast<Uint8>(y*255/110));SDL_RenderDrawLine(renderer,art.x,top+hero_h-110+y,1279,top+hero_h-110+y);}
     const char* kind=e.series_id.empty()?"PELICULA":"SERIE";const int kw=text_width(kind,tiny)+16;
     round({hleft,top+96,kw,22},4,red_btn);text(hleft+8,top+96+(22-TTF_FontHeight(tiny))/2,kind,{255,255,255,255},kw,tiny);
-    text(hleft+kw+10,top+96+(22-TTF_FontHeight(tiny))/2,"CONTINUA VIENDO",muted,400,tiny);
+    const bool started=e.progress>0;
+    text(hleft+kw+10,top+96+(22-TTF_FontHeight(tiny))/2,started?"CONTINUA VIENDO":"VISTO RECIENTEMENTE",muted,400,tiny);
     text(hleft,top+124,e.show.empty()?plain_title(e):e.show,white,640,display,TTF_FontHeight(display)+4);
+    const int below=e.show.empty()?top+212:top+244; // movies have no episode line
     if(!e.show.empty())text(hleft,top+202,plain_title(e),white,640,font,30);
-    progress_bar({hleft,top+244,280,5},e.progress,red);
-    text(hleft+296,top+236,e.badge,muted,300,small,24);
+    if(started){progress_bar({hleft,below,280,5},e.progress,red);text(hleft+296,below-8,e.badge,muted,300,small,24);}
     int bx=hleft;
     for(size_t k=0;k<len;++k){const Entry& b=c.entries[start+k];const bool chosen=content&&selected==start+k;
-        const bool primary=b.query!="open_series";const std::string caption=primary?"Continuar":"Episodios";
-        const int icon=primary?24:0;const SDL_Rect btn{bx,top+276,text_width(caption,font)+48+icon,52};
+        const bool primary=b.query!="open_series";const std::string caption=primary?(started?"Continuar":"Ver ahora"):"Episodios";
+        const int icon=primary?24:0;const SDL_Rect btn{bx,below+32,text_width(caption,font)+48+icon,52};
         if(chosen)glow(btn,12);
         round(btn,12,primary?red_btn:chosen?card_alt:glass);
         if(primary){const int px=btn.x+22,cy=btn.y+26;SDL_SetRenderDrawColor(renderer,255,255,255,255); // play triangle
             for(int col=0;col<15;++col){const int half=(15-col)*9/15;SDL_RenderDrawLine(renderer,px+col,cy-half,px+col,cy+half);}}
         text(btn.x+24+icon,btn.y+(52-TTF_FontHeight(font))/2,caption,{255,255,255,255},btn.w,font,30);
         hits.push_back({btn,static_cast<int>(start+k)});bx+=btn.w+12;}
+}
+void View::fill_circle(int cx,int cy,int r,SDL_Color color){round({cx-r,cy-r,2*r,2*r},r,color);}
+// Explorar tile: a colored card with a drawn icon, the section name and a short hint.
+void View::draw_tile(const Entry& e,SDL_Rect t,bool chosen){
+    SDL_Color bg{28,58,110,255},ring{60,110,190,255},fg{255,255,255,255};const char* hint="";
+    const bool series=e.kind==EntryKind::Section&&e.program_type=="0";
+    switch(e.kind){
+        case EntryKind::LiveSection:bg={24,56,112,255};ring={52,98,176,255};hint="Canales en directo";break;
+        case EntryKind::Section:bg=series?SDL_Color{16,82,90,255}:SDL_Color{104,24,40,255};ring=series?SDL_Color{34,132,140,255}:SDL_Color{160,44,62,255};hint=series?"Temporadas y episodios":"Todo el catalogo";break;
+        case EntryKind::Donation:bg={242,197,34,255};ring={250,220,110,255};fg={22,18,4,255};hint="Invitanos un cafe";break;
+        default:bg={30,40,74,255};ring={48,62,110,255};hint="Version y creditos";break;}
+    if(chosen){bg.r=static_cast<Uint8>(std::min(255,bg.r+14));bg.g=static_cast<Uint8>(std::min(255,bg.g+14));bg.b=static_cast<Uint8>(std::min(255,bg.b+14));}
+    round(t,14,bg);
+    SDL_RenderSetClipRect(renderer,&t);fill_circle(t.x+t.w-38,t.y+34,50,ring);SDL_RenderSetClipRect(renderer,nullptr);
+    const int ix=t.x+18,iy=t.y+18; // icon box 40x32
+    if(e.kind==EntryKind::LiveSection){ // TV with antenna
+        round({ix,iy+6,40,28},6,fg);round({ix+4,iy+10,32,20},4,bg);
+        for(int k=-1;k<=1;++k){SDL_SetRenderDrawColor(renderer,fg.r,fg.g,fg.b,255);SDL_RenderDrawLine(renderer,ix+20+k,iy+6,ix+12+k,iy-2);SDL_RenderDrawLine(renderer,ix+20+k,iy+6,ix+28+k,iy-2);}
+    }else if(e.kind==EntryKind::Section&&!series){ // film strip
+        round({ix,iy+2,40,30},4,fg);
+        for(int k=0;k<4;++k){rect({ix+4+k*9,iy+5,5,4},bg);rect({ix+4+k*9,iy+25,5,4},bg);}
+        rect({ix+4,iy+12,32,10},bg);
+    }else if(series){ // stacked episodes
+        round({ix+10,iy,30,20},4,ring);round({ix+5,iy+6,30,20},4,{fg.r,fg.g,fg.b,170});round({ix,iy+12,30,20},4,fg);
+    }else if(e.kind==EntryKind::Donation){ // coffee cup
+        round({ix+2,iy+10,28,22},6,fg);rect({ix+2,iy+10,28,8},fg);
+        fill_circle(ix+32,iy+20,7,fg);fill_circle(ix+32,iy+20,3,bg);
+        for(int k=0;k<3;++k)rect({ix+8+k*8,iy+1+(k%2)*2,3,6},fg);
+    }else{ // info
+        fill_circle(ix+16,iy+16,16,fg);rect({ix+14,iy+14,4,11},bg);rect({ix+14,iy+7,4,4},bg);
+    }
+    text(t.x+18,t.y+t.h-54,e.title,fg,t.w-36,font,TTF_FontHeight(font)+2);
+    text(t.x+18,t.y+t.h-28,hint,e.kind==EntryKind::Donation?SDL_Color{60,48,8,255}:SDL_Color{214,222,240,255},t.w-36,tiny,TTF_FontHeight(tiny)+2);
 }
 void View::draw_home(const Catalog& c,size_t selected){
     const auto rows=rows_of(c);const bool content=nav_focus<0;
@@ -195,7 +232,8 @@ void View::draw_home(const Catalog& c,size_t selected){
         const bool media=media_row(c,r);const int cy=top+row_title;
         const size_t focus=ri==current?selected-r.start:0;
         const size_t first=focus<per_row?0:focus-per_row+1;
-        const int mid=cy+(media?art_h:small_h)/2-TTF_FontHeight(font)/2;
+        const bool tiles=explore_row(c,r);
+        const int mid=cy+(media||tiles?art_h:small_h)/2-TTF_FontHeight(font)/2;
         if(first>0)text(hleft-30,mid,"<",muted,20,font);
         if(first+per_row<r.len)text(hleft+per_row*(card_w+hgap),mid,">",muted,20,font);
         for(size_t k=first;k<r.len&&k<first+per_row;++k){const Entry& e=c.entries[r.start+k];const int x=hleft+static_cast<int>(k-first)*(card_w+hgap);
@@ -213,6 +251,7 @@ void View::draw_home(const Catalog& c,size_t selected){
                 hits.push_back({{x,cy,card_w,media_h},static_cast<int>(r.start+k)});
                 continue;
             }
+            if(tiles){const SDL_Rect t{x,cy,card_w,art_h};if(chosen)glow(t,14);draw_tile(e,t,chosen);hits.push_back({t,static_cast<int>(r.start+k)});continue;}
             const SDL_Rect cardr{x,cy,card_w,small_h};
             if(chosen)glow(cardr,12);
             round(cardr,12,chosen?card_alt:card);
@@ -221,13 +260,7 @@ void View::draw_home(const Catalog& c,size_t selected){
                 if(!e.artwork_cache.empty())image(e.artwork,e.artwork_cache,{x+12,cy+14,52,36});
                 round({x+card_w-18,cy+10,8,8},4,red);
                 text(x+76,cy+10,e.title,white,card_w-96,small,44);
-            }else{
-                const char* icon=e.kind==EntryKind::LiveSection?"TV":e.kind==EntryKind::Section?(e.program_type=="0"?"SE":"PE"):
-                    e.kind==EntryKind::Donation?"+":e.kind==EntryKind::About?"i":">";
-                round({x+10,cy+12,44,40},8,e.kind==EntryKind::About?card_alt:red_btn);
-                text(x+10+(44-text_width(icon,font))/2,cy+12+(40-TTF_FontHeight(font))/2,icon,{255,255,255,255},44,font,30);
-                text(x+66,cy+(small_h-TTF_FontHeight(small))/2,e.title,white,card_w-76,small,TTF_FontHeight(small)+2);
-            }
+            }else text(x+16,cy+(small_h-TTF_FontHeight(small))/2,e.title,white,card_w-32,small,TTF_FontHeight(small)+2);
             hits.push_back({cardr,static_cast<int>(r.start+k)});
         }
     }
@@ -302,7 +335,7 @@ void View::draw(const Catalog& c,size_t selected,const std::string& status,bool 
     poll_images();hits.clear();background();
     const bool home=is_home(c);
     if(home){draw_home(c,selected);
-        footer(status,{{"A","Abrir"},{"B","Volver"},{"X","Buscar"},{"Y","Inicio"},{"-","Recientes"},{"+","Salir"}});}
+        footer(status,{{"A","Abrir"},{"B","Volver"},{"X","Buscar"},{"L / R","Seccion"},{"-","Recientes"},{"+","Salir"}});}
     else{draw_grid(c,selected,full_memory);
         footer(status,{{"A","Abrir"},{"B","Volver"},{"X","Buscar"},{"R3","Favorito"},{"L / R","Pagina"},{"+","Salir"}});}
     top_bar(home);

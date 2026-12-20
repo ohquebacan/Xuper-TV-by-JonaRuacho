@@ -45,6 +45,8 @@ private:
     void top_bar(bool overlay);
     void footer(const std::string& status,std::initializer_list<std::pair<const char*,const char*>> hints);
     void draw_home(const Catalog& c,size_t selected);
+    void fill_circle(int cx,int cy,int r,SDL_Color color);
+    void draw_tile(const Entry& e,SDL_Rect r,bool chosen);
     void draw_hero(const Catalog& c,size_t start,size_t len,size_t selected,int top,bool content);
     void draw_grid(const Catalog& c,size_t selected,bool full_memory);
     void draw_wide_card(const Entry& e,SDL_Rect r,bool chosen);

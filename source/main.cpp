@@ -146,6 +146,12 @@ int main(int argc,char** argv){
         padUpdate(&pad);
 #endif
     };
+#ifdef __SWITCH__
+    // Holding a direction repeats the move (after 380 ms, every 90 ms), like the HOME menu.
+    constexpr u64 dir_mask=HidNpadButton_Up|HidNpadButton_StickLUp|HidNpadButton_Down|HidNpadButton_StickLDown|
+        HidNpadButton_Left|HidNpadButton_StickLLeft|HidNpadButton_Right|HidNpadButton_StickLRight;
+    u64 hold_dir=0;Uint32 hold_start=0,last_repeat=0;
+#endif
     while(running){
 #ifdef __SWITCH__
         if(!appletMainLoop())break;
@@ -193,7 +199,14 @@ int main(int argc,char** argv){
         login|=(buttons&HidNpadButton_Y)!=0;
         back|=(buttons&HidNpadButton_B)!=0;
         next|=(buttons&HidNpadButton_R)!=0;previous|=(buttons&HidNpadButton_L)!=0;
+        {const u64 held=padGetButtons(&pad)&dir_mask;const Uint32 now=SDL_GetTicks();
+            if(held!=hold_dir){hold_dir=held;hold_start=now;last_repeat=now;}
+            else if(held&&now-hold_start>380&&now-last_repeat>=90){last_repeat=now;
+                up|=(held&(HidNpadButton_Up|HidNpadButton_StickLUp))!=0;down|=(held&(HidNpadButton_Down|HidNpadButton_StickLDown))!=0;
+                left|=(held&(HidNpadButton_Left|HidNpadButton_StickLLeft))!=0;right|=(held&(HidNpadButton_Right|HidNpadButton_StickLRight))!=0;}}
 #endif
+        // On Inicio, L / R jump straight to the previous / next section (Mi lista / TV en vivo).
+        if(catalog.title=="Inicio"&&view.nav_focus<0&&nav_action<0&&(next||previous)){nav_action=next?1:xs::View::tab_count-1;next=previous=false;}
         if(info_page){if(back||play||login){info_page=0;redraw=true;}SDL_Delay(10);continue;}
         if(view.nav_focus>=0){
             if(left){view.nav_focus=(view.nav_focus+xs::View::tab_count-1)%xs::View::tab_count;redraw=true;}if(right){view.nav_focus=(view.nav_focus+1)%xs::View::tab_count;redraw=true;}
