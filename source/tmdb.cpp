@@ -40,7 +40,7 @@ bool get(const std::string& url,std::string& body){
     curl_easy_setopt(c,CURLOPT_WRITEFUNCTION,receive);curl_easy_setopt(c,CURLOPT_WRITEDATA,&body);curl_easy_setopt(c,CURLOPT_ACCEPT_ENCODING,"");
     curl_easy_setopt(c,CURLOPT_SSL_VERIFYPEER,1L);curl_easy_setopt(c,CURLOPT_SSL_VERIFYHOST,2L);
     std::ifstream cert(ca);if(cert.good())curl_easy_setopt(c,CURLOPT_CAINFO,ca);
-    curl_easy_setopt(c,CURLOPT_USERAGENT,"XuperTV-NX/0.15 (Nintendo Switch homebrew)");
+    curl_easy_setopt(c,CURLOPT_USERAGENT,"XuperTV-NX/2.0 (Nintendo Switch homebrew)");
     long code=0;const auto rc=curl_easy_perform(c);curl_easy_getinfo(c,CURLINFO_RESPONSE_CODE,&code);curl_easy_cleanup(c);
     return rc==CURLE_OK&&code==200;
 }

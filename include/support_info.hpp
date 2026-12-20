@@ -3,7 +3,7 @@
 // donacion: nunca pongas aqui claves, tokens, CLABE, numeros de tarjeta ni de cuenta.
 // Tras cambiar support_url, regenera el QR:  python3 tools/make_donation_qr.py
 namespace xs {
-inline constexpr const char* app_version="0.15.0";
+inline constexpr const char* app_version="2.0.0";
 // Quien mantiene esta version (aparece en Acerca de y en Apoyar).
 inline constexpr const char* support_team="Oh! Qué Bacán";
 // Servicio de la donacion, p. ej. "Mercado Pago", "PayPal", "Ko-fi".

@@ -135,7 +135,7 @@ struct Artwork::Impl {
                     std::ifstream cert(ca);if(cert.good())curl_easy_setopt(c,CURLOPT_CAINFO,ca);
                     curl_easy_setopt(c,CURLOPT_FOLLOWLOCATION,1L);curl_easy_setopt(c,CURLOPT_MAXREDIRS,3L);
                     // Wikimedia (many iptv-org logos) refuses requests without a User-Agent.
-                    curl_easy_setopt(c,CURLOPT_USERAGENT,"XuperTV-NX/0.15 (Nintendo Switch homebrew)");
+                    curl_easy_setopt(c,CURLOPT_USERAGENT,"XuperTV-NX/2.0 (Nintendo Switch homebrew)");
 #if LIBCURL_VERSION_NUM >= 0x075500
                     curl_easy_setopt(c,CURLOPT_PROTOCOLS_STR,"http,https");curl_easy_setopt(c,CURLOPT_REDIR_PROTOCOLS_STR,j.url.rfind("https://",0)==0?"https":"http,https");
 #else
