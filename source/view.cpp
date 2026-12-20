@@ -11,9 +11,8 @@ namespace {
 // card_alt: rows and secondary buttons inside a card (panel + 5 % white).
 // picked: the chosen card (panel + 10 % strong accent), never accent painted with alpha.
 // on_accent: text or icons on an accent fill (fondo + 35 % black).
-// glow_to: end of the selection shine (accent + 35 % white, or the second accent).
 // white, muted and the status colours do not change with the theme.
-SDL_Color ink,card,card_alt,picked,line,accent,strong,on_accent,glow_to;bool two_accents=false;
+SDL_Color ink,card,card_alt,picked,line,accent,strong,on_accent;bool two_accents=false;
 constexpr SDL_Color white{242,242,242,255},muted{160,160,160,255},gold{230,185,92,255};
 // Section titles and card icons alternate the two accents in themes that have two (Miami).
 SDL_Color accent_n(size_t i){return two_accents&&i%2?strong:accent;}
@@ -46,8 +45,8 @@ bool View::open(std::string& error){
     if(!renderer){error=SDL_GetError();return false;}SDL_RenderSetLogicalSize(renderer,1280,720);SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY,"1");
     SDL_SetRenderDrawBlendMode(renderer,SDL_BLENDMODE_BLEND);
     set_theme(theme_index,oled_on);
-    // OQB family type, built into the .nro (romfs): Upheaval for titles (multiples of 20 px),
-    // Instrument Sans for text, JetBrains Mono for data. font.ttf on the SD is the fallback.
+    // Type built into the .nro (romfs): Instrument Sans (SemiBold for titles, Medium for text)
+    // and JetBrains Mono for links and versions. font.ttf on the SD is the fallback.
 #ifdef __SWITCH__
     const char* path="sdmc:/switch/xuperswitch/font.ttf";const std::string fonts="romfs:/fonts/";
 #else
@@ -56,7 +55,7 @@ bool View::open(std::string& error){
     auto load=[&](const char* file,int size){TTF_Font* f=TTF_OpenFont((fonts+file).c_str(),size);return f?f:TTF_OpenFont(path,size);};
     font=load("InstrumentSans-Medium.ttf",22);small=load("InstrumentSans-Medium.ttf",18);tiny=load("InstrumentSans-Medium.ttf",15);
     heading=load("InstrumentSans-SemiBold.ttf",30);display=load("InstrumentSans-SemiBold.ttf",56);
-    large=load("upheavtt.ttf",40);title=load("upheavtt.ttf",20);mono=load("JetBrainsMono-Regular.ttf",16);
+    large=load("InstrumentSans-SemiBold.ttf",40);title=load("InstrumentSans-SemiBold.ttf",23);mono=load("JetBrainsMono-Regular.ttf",16);
     if(!font||!small||!large||!heading||!display||!tiny||!title||!mono){error=TTF_GetError();return false;}
     int x=hleft+brand_width()+32;for(int i=0;i<tab_count;++i){const int w=text_width(nav[i],small)+28;tabs[i]={x,18,w,36};x+=w+4;}
     images=std::make_unique<Artwork>(renderer);trace("view:ready");return true;
@@ -65,7 +64,7 @@ void View::set_theme(int index,bool oled){
     const Palette p=palette(index,oled);theme_index=index;oled_on=oled;
     ink=p.bg;card=p.panel;line=p.line;accent=p.accent;strong=p.strong;two_accents=p.two_accents;
     card_alt=mix(card,{255,255,255,255},0.05f);picked=mix(card,strong,0.10f);
-    on_accent=mix(ink,{0,0,0,255},0.35f);glow_to=two_accents?strong:mix(accent,{255,255,255,255},0.35f);
+    on_accent=mix(ink,{0,0,0,255},0.35f);
     c_accent=accent;c_strong=strong;c_panel=card;c_picked=picked;c_line=line;
 }
 void View::rect(SDL_Rect r,SDL_Color c){SDL_SetRenderDrawColor(renderer,c.r,c.g,c.b,c.a);SDL_RenderFillRect(renderer,&r);}
@@ -77,10 +76,11 @@ void View::round(SDL_Rect r,int radius,SDL_Color c){
         SDL_RenderDrawLine(renderer,r.x+dx,r.y+dy,r.x+r.w-1-dx,r.y+dy);
         SDL_RenderDrawLine(renderer,r.x+dx,r.y+r.h-1-dy,r.x+r.w-1-dx,r.y+r.h-1-dy);}
 }
-// Focus highlight: a soft halo (accent to glow_to) plus a solid ring; the card is drawn on top afterwards.
+// Focus highlight: a thin accent ring set 3 px away from the card, which is drawn on top afterwards.
 void View::glow(SDL_Rect r,int radius){
-    for(int k=3;k>=1;--k)round({r.x-3-k*3,r.y-3-k*3,r.w+6+k*6,r.h+6+k*6},radius+3+k*3,{glow_to.r,glow_to.g,glow_to.b,static_cast<Uint8>(22*(4-k))});
-    round({r.x-3,r.y-3,r.w+6,r.h+6},radius+3,accent);
+    round({r.x-6,r.y-6,r.w+12,r.h+12},radius+6,{0,0,0,60});           // soft shadow
+    round({r.x-5,r.y-5,r.w+10,r.h+10},radius+5,accent);               // 2 px ring
+    round({r.x-3,r.y-3,r.w+6,r.h+6},radius+3,ink);                    // 3 px gap
 }
 void View::progress_bar(SDL_Rect r,double value,SDL_Color fill){
     round(r,r.h/2,line);if(value<=0)return;
@@ -93,7 +93,7 @@ void View::text(int x,int y,const std::string& value,SDL_Color color,int width,T
     if(t){if(max_height>0){SDL_Rect clip{x,y,width,max_height};SDL_RenderSetClipRect(renderer,&clip);}SDL_RenderCopy(renderer,t,nullptr,&dst);SDL_RenderSetClipRect(renderer,nullptr);SDL_DestroyTexture(t);}SDL_FreeSurface(s);
 }
 int View::text_width(const std::string& value,TTF_Font* type){int w=0,h=0;if(TTF_SizeUTF8(type?type:font,value.c_str(),&w,&h)!=0)return 0;return w;}
-void View::background(){rect({0,0,1280,720},ink);}
+void View::background(){SDL_SetRenderDrawBlendMode(renderer,SDL_BLENDMODE_BLEND);rect({0,0,1280,720},ink);} // the player leaves blending off
 // Logo: strong rounded square with an X, then "XuperTV" and "NX" in accent.
 int View::brand_width(bool big){return (big?56:34)+12+text_width("XuperTV NX",big?large:title);}
 void View::brand(int x,int y,bool big){
@@ -124,7 +124,7 @@ void View::top_bar(bool overlay){
     else{rect({0,0,1280,72},ink);rect({0,72,1280,1},line);}
     brand(hleft,19);
     for(int i=0;i<tab_count;++i){const SDL_Rect r=tabs[i];const bool active=active_nav==i,focus=nav_focus==i;
-        if(focus){glow(r,r.h/2);round(r,r.h/2,accent);}else if(active)round(r,r.h/2,card_alt);
+        if(focus)round(r,r.h/2,accent);else if(active)round(r,r.h/2,card_alt);
         text(r.x+14,r.y+(r.h-TTF_FontHeight(small))/2,nav[i],focus?on_accent:active?white:muted,r.w,small,30);
         if(active&&!focus)round({r.x+r.w/2-9,r.y+r.h-3,18,3},1,accent);
         hits.push_back({r,-2-i});}
@@ -184,10 +184,10 @@ void View::draw_hero(const Catalog& c,size_t start,size_t len,size_t selected,in
     }
     for(int x=0;x<560;++x){SDL_SetRenderDrawColor(renderer,ink.r,ink.g,ink.b,static_cast<Uint8>(255-x*255/560));SDL_RenderDrawLine(renderer,art.x+x,top,art.x+x,top+hero_h-1);}
     for(int y=0;y<110;++y){SDL_SetRenderDrawColor(renderer,ink.r,ink.g,ink.b,static_cast<Uint8>(y*255/110));SDL_RenderDrawLine(renderer,art.x,top+hero_h-110+y,1279,top+hero_h-110+y);}
-    const char* kind=e.series_id.empty()?"PELICULA":"SERIE";const int kw=text_width(kind,tiny)+16;
+    const char* kind=e.series_id.empty()?"PELÍCULA":"SERIE";const int kw=text_width(kind,tiny)+16;
     round({hleft,top+96,kw,22},4,strong);text(hleft+8,top+96+(22-TTF_FontHeight(tiny))/2,kind,on_accent,kw,tiny);
     const bool started=e.progress>0;
-    text(hleft+kw+10,top+96+(22-TTF_FontHeight(tiny))/2,started?"CONTINUA VIENDO":"VISTO RECIENTEMENTE",muted,400,tiny);
+    text(hleft+kw+10,top+96+(22-TTF_FontHeight(tiny))/2,started?"CONTINÚA VIENDO":"VISTO RECIENTEMENTE",muted,400,tiny);
     text(hleft,top+124,e.show.empty()?plain_title(e):e.show,white,640,display,TTF_FontHeight(display)+4);
     const int below=e.show.empty()?top+212:top+244; // movies have no episode line
     if(!e.show.empty())text(hleft,top+202,plain_title(e),white,640,font,30);
@@ -210,10 +210,10 @@ void View::draw_tile(const Entry& e,SDL_Rect t,bool chosen,size_t index){
     const bool series=e.kind==EntryKind::Section&&e.program_type=="0";
     switch(e.kind){
         case EntryKind::LiveSection:hint="Canales en directo";break;
-        case EntryKind::Section:hint=series?"Temporadas y episodios":"Todo el catalogo";break;
-        case EntryKind::Donation:hint="Invitanos un cafe";break;
+        case EntryKind::Section:hint=series?"Temporadas y episodios":"Todo el catálogo";break;
+        case EntryKind::Donation:hint="Invítanos un café";break;
         case EntryKind::Themes:hint="Colores de la app";break;
-        default:hint="Version y creditos";break;}
+        default:hint="Versión y créditos";break;}
     round(t,14,line);round({t.x+1,t.y+1,t.w-2,t.h-2},13,bg);
     SDL_RenderSetClipRect(renderer,&t);fill_circle(t.x+t.w-38,t.y+34,50,mix(bg,fg,0.08f));SDL_RenderSetClipRect(renderer,nullptr);
     const int ix=t.x+18,iy=t.y+18; // icon box 40x32
@@ -250,7 +250,7 @@ void View::draw_home(const Catalog& c,size_t selected){
     for(size_t ri=0;ri<rows.size();++ri){const Row& r=rows[ri];const int top=tops[ri]-shift,h=row_height(c,r);
         if(r.title=="hero"){if(top+h>content_top)draw_hero(c,r.start,r.len,selected,top,content);continue;}
         if(top<content_top-4||top+h>content_bottom+8)continue;
-        text(hleft,top,r.title,accent_n(ri),600,title,30);
+        text(hleft,top,r.title,white,600,title,30);
         const bool media=media_row(c,r);const int cy=top+row_title;
         const size_t focus=ri==current?selected-r.start:0;
         const size_t first=focus<per_row?0:focus-per_row+1;
@@ -288,7 +288,7 @@ void View::draw_home(const Catalog& c,size_t selected){
     }
 }
 void View::draw_grid(const Catalog& c,size_t selected,bool full_memory){
-    text(34,88,c.title.empty()?"Explorar":c.title,accent,900,large,48);
+    text(34,86,c.title.empty()?"Explorar":c.title,white,900,large,48);
     if(!full_memory)text(36,124,"Modo Album: abre con R sobre un juego para reproducir.",gold,950,small,24);
     else if(!c.entries.empty())text(36,124,std::to_string(c.entries.size())+" opciones  |  "+label(c.entries[std::min(selected,c.entries.size()-1)].kind,c.entries[std::min(selected,c.entries.size()-1)].program_type),muted,900,small,24);
     if(!c.entries.empty()&&c.entries[selected].kind==EntryKind::Channel){const SDL_Rect fav{1086,92,160,34};
@@ -366,7 +366,7 @@ void View::draw(const Catalog& c,size_t selected,const std::string& status,bool 
 // Apoyar: voluntary donation page with the maintainers' public link and its QR.
 void View::donation(){
     hits.clear();background();brand(hleft,19);
-    text(76,112,"DONACION",accent,400,title);
+    text(76,112,"Donación",accent,400,title);
     text(76,148,support_title,white,720,large);
     text(76,212,support_team,accent,720,font);
     text(76,262,support_message,muted,640,font,90);
@@ -387,8 +387,8 @@ void View::donation(){
 // Temas: 4-column grid of 248x138 cards, each a tiny app painted with its own palette.
 void View::themes(int selected,int current){
     hits.clear();background();brand(hleft,19);
-    text(76,92,"TEMAS",accent,600,large);
-    text(76,146,"Los colores de toda la familia OQB. Se aplican al momento.",muted,900,small);
+    text(76,92,"Temas",white,600,large);
+    text(76,146,"Los colores de la familia OQB. Se aplican al momento; A los guarda.",muted,900,small);
     constexpr int cw=248,ch=138,g=14,x0=(1280-(4*cw+3*g))/2,y0=192;
     for(int i=0;i<theme_count;++i){const Palette p=palette(i,oled_on);const int x=x0+(i%4)*(cw+g),y=y0+(i/4)*(ch+g);
         if(i==selected)round({x-3,y-3,cw+6,ch+6},15,accent);
@@ -408,15 +408,15 @@ void View::themes(int selected,int current){
 // Acerca de: the only place that names the original project and its author.
 void View::about(){
     hits.clear();background();brand(hleft,19);
-    text(76,120,"ACERCA DE",accent,720,large);
+    text(76,120,"Acerca de",white,720,large);
     text(76,204,std::string("XuperTV NX ")+app_version+"  |  Nintendo Switch homebrew",white,1100,font);
     text(76,240,std::string("Mantenido por ")+support_team+".",muted,1100,font);
-    text(76,300,"CREDITOS",accent,600,title);
+    text(76,300,"Créditos",accent,600,title);
     text(76,350,"Basado en Xuper TV, el proyecto original de Jona Ruacho, publicado con licencia MIT.\n"
         "Mejoras de reproduccion y diseno de la 0.14.2 y 0.15.0: colaboradores de la comunidad.",white,1100,font,80);
     text(76,446,"Usa SDL2, SDL2_ttf, libmpv, FFmpeg, cURL, mbedTLS, libpng, libjpeg, libwebp y nlohmann/json. "
         "Sus licencias se incluyen en la carpeta licenses del paquete.",muted,1100,small,50);
-    text(76,486,"Tipografias de la familia OQB: Upheaval (Brian Kent), Instrument Sans y JetBrains Mono (licencia OFL).",muted,1100,small,26);
+    text(76,486,"Tipografías: Instrument Sans y JetBrains Mono (licencia OFL).",muted,1100,small,26);
     text(76,530,"No es una aplicacion oficial de Nintendo ni del proveedor del servicio.",muted,1100,small,26);
     footer("",{{"B","Volver"}});
     SDL_RenderPresent(renderer);

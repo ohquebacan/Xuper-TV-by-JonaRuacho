@@ -102,6 +102,7 @@ int main(int argc,char** argv){
             const std::string key=e.series_id.empty()?"m"+e.content_id:"s"+e.series_id;
             if(std::find(seen.begin(),seen.end(),key)!=seen.end()){continue;}
             seen.push_back(key);
+            if(e.show=="Inicio"||e.show=="Mi lista")e.show.clear(); // older builds saved the list name as the show
             std::string episode=e.title;if(episode.rfind("Reproducir: ",0)==0)episode.erase(0,12);
             e.display_title=e.show.empty()||e.show==episode?episode:e.show+" | "+episode;
             const double pos=playback_history.position(e.content_id);
@@ -346,7 +347,8 @@ int main(int argc,char** argv){
                     xs::BrowseResult result;load([&]{result=entry.kind==xs::EntryKind::Category?xs::service_channels(session,entry.column_id):xs::service_browse(session,entry);},"Cargando "+entry.title+"...");status=result.status;
                     if(result.catalog.title.empty())result.catalog.title=entry.title;
                     xs::trace(result.ok?"catalog:browse_loaded":"catalog:browse_failed");
-                    if(result.ok){history.emplace_back(std::move(catalog),selected);catalog=std::move(result.catalog);selected=0;mark_progress(catalog);}
+                    if(result.ok){const bool from_home=catalog.title=="Inicio";history.emplace_back(std::move(catalog),selected);catalog=std::move(result.catalog);selected=0;mark_progress(catalog);
+                        if(from_home&&entry.kind==xs::EntryKind::Section)view.active_nav=entry.program_type=="1"?2:3;}
                 }else if(!full_memory)status="Abre hbmenu manteniendo R sobre un juego para probar el video.";
                 else{
                     int variant=0;double start=0,speed=playback_history.speed,volume=playback_history.volume;bool auto_next=playback_history.auto_next,keep_paused=false;
@@ -356,7 +358,7 @@ int main(int argc,char** argv){
                     bool continue_playback=true;
                     while(continue_playback){continue_playback=false;const auto current=catalog.entries[selected];
                         std::string source=current.source;std::vector<std::pair<std::string,std::string>> headers;
-                        xs::PlaybackOptions options;options.font=view.font;options.accent=view.c_accent;options.strong=view.c_strong;options.panel=view.c_panel;options.picked=view.c_picked;options.line=view.c_line;const std::string show=!current.show.empty()?current.show:(current.kind==xs::EntryKind::Episode&&catalog.title!="Recientes"&&catalog.title!="Favoritos")?catalog.title:"";
+                        xs::PlaybackOptions options;options.font=view.font;options.accent=view.c_accent;options.strong=view.c_strong;options.panel=view.c_panel;options.picked=view.c_picked;options.line=view.c_line;const std::string show=!current.show.empty()?current.show:(current.kind==xs::EntryKind::Episode&&catalog.title!="Recientes"&&catalog.title!="Favoritos"&&catalog.title!="Inicio"&&catalog.title!="Mi lista")?catalog.title:"";
                         options.title=show.empty()||current.title.rfind("Reproducir: ",0)==0?current.title:show+" | "+current.title;
                         options.variant=variant;options.start=start>0?start:current.kind==xs::EntryKind::Episode?playback_history.position(current.content_id):0;options.speed=speed;options.volume=volume;options.auto_next=auto_next;options.paused=keep_paused;
                         options.preferred_subtitle=subtitle_language;options.auto_reloads=auto_reloads;options.last_auto_reload=last_auto_reload;
