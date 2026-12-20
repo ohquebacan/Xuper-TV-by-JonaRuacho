@@ -441,6 +441,13 @@ static std::string clean_description(std::string value){
     for(char& c:value)if(static_cast<unsigned char>(c)<32)c=' ';
     if(value.size()>1800){size_t n=1800;while(n>0&&(static_cast<unsigned char>(value[n])&0xc0)==0x80)--n;value.resize(n);}return value;
 }
+// "All" / "Todos" goes first in a list of categories: the service sends it somewhere in the middle.
+static bool is_all(std::string t){
+    for(char& c:t)c=static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    while(!t.empty()&&t.back()==' ')t.pop_back();while(!t.empty()&&t.front()==' ')t.erase(0,1);
+    for(const char* x:{"all","todo","todos","todas","ver todo"})if(t==x)return true;
+    for(const char* x:{"all ","todos los ","todas las "})if(t.rfind(x,0)==0)return true;return false;}
+static void all_first(std::vector<Entry>& list){std::stable_partition(list.begin(),list.end(),[](const Entry& e){return is_all(e.title);});}
 static int number(const Json& j,const char* k){const auto i=j.find(k);if(i==j.end())return 0;
     if(i->is_number())return i->get<int>();if(i->is_string())return std::atoi(i->get<std::string>().c_str());return 0;}
 // Every picture of a title, portrait ones first when the service says their size: the posters are
@@ -453,9 +460,15 @@ static void artwork(const Json& item,Entry& e){
     if(list!=item.end()&&list->is_array()){
         static bool logged=false;
         if(!logged&&!list->empty()&&list->front().is_object()){logged=true;std::string keys="art:poster_fields";
-            for(auto it=list->front().begin();it!=list->front().end();++it)keys+=" "+it.key().substr(0,24);trace(keys.c_str());} // field names only
+            for(auto it=list->front().begin();it!=list->front().end();++it)keys+=" "+it.key().substr(0,24);trace(keys.c_str()); // field names only
+            for(const auto& poster:*list)if(poster.is_object()){ // picture type and size of one title (no links)
+                auto val=[&](const char* k){const auto i=poster.find(k);if(i==poster.end())return std::string("-");std::string v=i->is_string()?i->get<std::string>():i->dump();
+                    for(char& c:v)if(static_cast<unsigned char>(c)<32||c=='/'||c==':')c='_';return v.substr(0,24);};
+                trace(("art:poster type="+val("fileType")+" size="+val("size")+" name="+val("name")).c_str());}}
         for(const auto& poster:*list)if(poster.is_object()){
             int w=number(poster,"width"),h=number(poster,"height");if(!w)w=number(poster,"fileWidth");if(!h)h=number(poster,"fileHeight");
+            const std::string size=text(poster,"size");const auto cut=size.find_first_of("xX*,:");
+            if(!w&&cut!=std::string::npos){w=std::atoi(size.c_str());h=std::atoi(size.c_str()+cut+1);}
             add(text(poster,"fileUrl"),w,h);}
     }
     for(const char* k:{"posterUrl","showPosterUrl","showIconUrl"})add(text(item,k),0,0);
@@ -495,6 +508,7 @@ BrowseResult service_root(const std::shared_ptr<ServiceSession>& s) {
             if(out.catalog.entries.size()>=1000){out.catalog.warnings.push_back("Limite de categorias alcanzado.");break;}
             Entry e;e.title=title(item);e.kind=EntryKind::Category;e.column_id=id;s->live_categories.push_back(id);out.catalog.entries.push_back(std::move(e));
         }
+        all_first(out.catalog.entries);
     }
     // Root codes are supplied by the service, not guessed column identifiers.
     const auto roots=root.find("childColumnList");
@@ -655,6 +669,7 @@ BrowseResult service_browse(const std::shared_ptr<ServiceSession>& s,const Entry
             if(out.catalog.entries.size()>=1000)break;
         }
         if(list->empty())return vod_list(s,e);
+        all_first(out.catalog.entries);
         out.ok=true;out.status="Categorias VOD. A: abrir; X: buscar; B: volver.";return out;
     }
     if(e.kind!=EntryKind::Asset||e.content_id.empty()||(e.program_type!="0"&&e.program_type!="1")) {
