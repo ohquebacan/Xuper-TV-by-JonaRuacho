@@ -311,7 +311,7 @@ void View::draw_icon(int which,int cx,int cy,SDL_Color c){const Icon icon=static
     case Icon::Film:round({cx-r,cy-r+10,2*r,2*r-14},5,c);round({cx-r+3,cy-r+13,2*r-6,2*r-20},3,{0,0,0,90});
         for(int k=0;k<4;++k)thick_line(cx-r+4+k*13,cy-r+8,cx-r+12+k*13,cy-r-2,3,c);break;
     case Icon::Series:for(int k=2;k>=0;--k){const SDL_Rect f{cx-r+k*6,cy-r+8-k*6+12,2*r-12,2*r-24};round(f,5,c);round({f.x+3,f.y+3,f.w-6,f.h-6},3,{0,0,0,static_cast<Uint8>(k?140:90)});}break;
-    case Icon::Star:for(int k=0;k<5;++k){const double a=-M_PI/2+k*2*M_PI/5,b=a+2*M_PI*2/5;
+    case Icon::Star:for(int k=0;k<5;++k){const double pi=3.14159265358979,a=-pi/2+k*2*pi/5,b=a+2*pi*2/5;
             thick_line(cx+static_cast<int>(r*std::cos(a)),cy+static_cast<int>(r*std::sin(a)),cx+static_cast<int>(r*std::cos(b)),cy+static_cast<int>(r*std::sin(b)),3,c);}break;
     case Icon::Play:ring(cx,cy,r,3,c);SDL_SetRenderDrawColor(renderer,c.r,c.g,c.b,c.a);
         for(int col=0;col<16;++col){const int half=(16-col)*9/16;SDL_RenderDrawLine(renderer,cx-5+col,cy-half,cx-5+col,cy+half);}break;
