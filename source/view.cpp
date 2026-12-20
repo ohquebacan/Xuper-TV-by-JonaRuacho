@@ -246,6 +246,20 @@ bool View::image(const std::string& url,const std::string& key,SDL_Rect bounds,b
     }
     const double scale=std::min(static_cast<double>(bounds.w)/w,static_cast<double>(bounds.h)/h);SDL_Rect dst{bounds.x+(bounds.w-int(w*scale))/2,bounds.y+(bounds.h-int(h*scale))/2,int(w*scale),int(h*scale)};SDL_RenderCopy(renderer,t,nullptr,&dst);return true;
 }
+// Portrait slot. Uses the title's first vertical picture; when every picture it has is landscape,
+// shows the whole one (no crop) over a darkened fill of itself.
+bool View::poster_image(const Entry& e,SDL_Rect r){
+    if(!images||e.artwork_cache.empty())return false;
+    SDL_Texture* t=images->get(e.artwork,e.artwork_cache);if(!t)return false;int w=0,h=0;SDL_QueryTexture(t,nullptr,nullptr,&w,&h);if(!w||!h)return false;
+    auto tall=[](int a,int b){return b*100>=a*115;};
+    if(!tall(w,h))for(const auto& alt:e.artwork_alts){SDL_Texture* u=images->get(alt,artwork_key(alt));int aw=0,ah=0;
+        if(u){SDL_QueryTexture(u,nullptr,nullptr,&aw,&ah);if(aw&&tall(aw,ah)){t=u;w=aw;h=ah;break;}}}
+    if(tall(w,h)||r.w>r.h){const double sc=std::max(double(r.w)/w,double(r.h)/h);const int sw=int(r.w/sc),sh=int(r.h/sc);
+        SDL_Rect src{(w-sw)/2,(h-sh)/3,sw,sh};SDL_RenderCopy(renderer,t,&src,&r);return true;}
+    const double sc=std::max(double(r.w)/w,double(r.h)/h);const int sw=int(r.w/sc),sh=int(r.h/sc);SDL_Rect src{(w-sw)/2,(h-sh)/2,sw,sh};
+    SDL_SetTextureColorMod(t,70,70,70);SDL_RenderCopy(renderer,t,&src,&r);SDL_SetTextureColorMod(t,255,255,255);
+    const double fit=std::min(double(r.w)/w,double(r.h)/h);SDL_Rect dst{r.x+(r.w-int(w*fit))/2,r.y+(r.h-int(h*fit))/2,int(w*fit),int(h*fit)};
+    SDL_RenderCopy(renderer,t,nullptr,&dst);return true;}
 // Inicio banner. Featured title (an Asset from the service, with TMDB pictures when there is
 // a key): a wide backdrop fades into the background; a portrait poster stands on the right.
 // Without featured titles it shows the last thing watched, with Continuar / Episodios.
@@ -392,7 +406,7 @@ void View::draw_poster(const Entry& e,SDL_Rect r,bool chosen,bool badge){
     const int caption_y=r.y+r.h+(chosen?14:9);
     if(chosen){const int dx=r.w*3/100,dy=r.h*3/100;r={r.x-dx,r.y-dy,r.w+2*dx,r.h+2*dy};glow(r,10);}
     round(r,10,card_alt);
-    if(e.artwork_cache.empty()||!image(e.artwork,e.artwork_cache,r,true)){ // still loading: a quiet placeholder with the name
+    if(!poster_image(e,r)){ // still loading: a quiet placeholder with the name
         round({r.x+12,r.y+r.h-26,r.w-24,6},3,mix(card_alt,white,0.10f));round({r.x+12,r.y+r.h-40,(r.w-24)*3/5,6},3,mix(card_alt,white,0.16f));
         text(r.x+12,r.y+14,e.show.empty()?name:e.show,mix(card_alt,white,0.55f),r.w-24,small,TTF_FontHeight(small)*4);}
     if(e.progress>=0){rect({r.x,r.y+r.h-4,r.w,4},{0,0,0,150});rect({r.x,r.y+r.h-4,static_cast<int>(r.w*std::min(1.0,e.progress)),4},strong);}
@@ -555,7 +569,10 @@ void View::draw_detail(const Catalog& c,size_t selected){
     }
     // Right side: the poster for a movie, the episode list for a series.
     if(movie){const SDL_Rect pr{1224-300,110,300,450};
-        if(!c.artwork_cache.empty()){round({pr.x+10,pr.y+14,pr.w,pr.h},14,{0,0,0,120});image(c.artwork,c.artwork_cache,pr,true);}
+        if(!c.artwork_cache.empty()){round({pr.x+10,pr.y+14,pr.w,pr.h},14,{0,0,0,120});
+            Entry pic;pic.artwork=c.artwork;pic.artwork_cache=c.artwork_cache; // the movie's other pictures, to find a vertical one
+            for(const auto& x:c.entries){if(!x.artwork.empty()&&x.artwork!=c.artwork)pic.artwork_alts.push_back(x.artwork);pic.artwork_alts.insert(pic.artwork_alts.end(),x.artwork_alts.begin(),x.artwork_alts.end());break;}
+            poster_image(pic,pr);}
         return;}
     const SDL_Rect panel{640,96,584,566};
     round(panel,16,line);round({panel.x+1,panel.y+1,panel.w-2,panel.h-2},15,{card.r,card.g,card.b,236});

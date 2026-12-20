@@ -66,5 +66,6 @@ private:
     void draw_grid(const Catalog& c,size_t selected,bool full_memory);
     void draw_wide_card(const Entry& e,SDL_Rect r,bool chosen);
     bool image(const std::string& url,const std::string& key,SDL_Rect bounds,bool cover=false);
+    bool poster_image(const Entry& entry,SDL_Rect bounds);
 };
 }

@@ -441,14 +441,26 @@ static std::string clean_description(std::string value){
     for(char& c:value)if(static_cast<unsigned char>(c)<32)c=' ';
     if(value.size()>1800){size_t n=1800;while(n>0&&(static_cast<unsigned char>(value[n])&0xc0)==0x80)--n;value.resize(n);}return value;
 }
+static int number(const Json& j,const char* k){const auto i=j.find(k);if(i==j.end())return 0;
+    if(i->is_number())return i->get<int>();if(i->is_string())return std::atoi(i->get<std::string>().c_str());return 0;}
+// Every picture of a title, portrait ones first when the service says their size: the posters are
+// shown vertical, and the view still tries the others when the first one turns out landscape.
 static void artwork(const Json& item,Entry& e){
-    for(const char* k:{"showIconUrl","posterUrl","showPosterUrl"}){
-        const auto u=text(item,k);if(valid_source(u)&&(u.rfind("http://",0)==0||u.rfind("https://",0)==0)){e.artwork=u;break;}
-    }
+    std::vector<std::string> portrait,other;
+    auto add=[&](const std::string& u,int w,int h){if(!valid_source(u)||(u.rfind("http://",0)!=0&&u.rfind("https://",0)!=0))return;
+        for(const auto& x:portrait)if(x==u)return;for(const auto& x:other)if(x==u)return;(w>0&&h>w?portrait:other).push_back(u);};
     const auto list=item.find("posterList");
-    if(e.artwork.empty()&&list!=item.end()&&list->is_array())for(const auto& poster:*list){
-        const auto u=text(poster,"fileUrl");if(valid_source(u)&&(u.rfind("http://",0)==0||u.rfind("https://",0)==0)){e.artwork=u;break;}
+    if(list!=item.end()&&list->is_array()){
+        static bool logged=false;
+        if(!logged&&!list->empty()&&list->front().is_object()){logged=true;std::string keys="art:poster_fields";
+            for(auto it=list->front().begin();it!=list->front().end();++it)keys+=" "+it.key().substr(0,24);trace(keys.c_str());} // field names only
+        for(const auto& poster:*list)if(poster.is_object()){
+            int w=number(poster,"width"),h=number(poster,"height");if(!w)w=number(poster,"fileWidth");if(!h)h=number(poster,"fileHeight");
+            add(text(poster,"fileUrl"),w,h);}
     }
+    for(const char* k:{"posterUrl","showPosterUrl","showIconUrl"})add(text(item,k),0,0);
+    std::vector<std::string> all=portrait;all.insert(all.end(),other.begin(),other.end());
+    if(!all.empty()){e.artwork=all[0];e.artwork_alts.assign(all.begin()+1,all.begin()+std::min<size_t>(all.size(),5));}
     e.artwork_cache=artwork_key(e.artwork);e.description=clean_description(text(item,"description",text(item,"descriptionCompt")));
 }
 BrowseResult service_root(const std::shared_ptr<ServiceSession>& s) {

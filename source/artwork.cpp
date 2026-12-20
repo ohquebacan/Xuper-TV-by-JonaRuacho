@@ -27,18 +27,21 @@ static const char* ca="sdmc:/switch/xuperswitch/cacert.pem";
 static const char* directory="artwork/";
 static const char* ca="cacert.pem";
 #endif
-static constexpr size_t limit=3*1024*1024;
+static constexpr size_t compact_over=200*1024; // cached files bigger than this are stored shrunk
+static constexpr size_t limit=8*1024*1024; // service posters are often 2-3 MB PNGs
 static size_t receive(char* p,size_t s,size_t n,void* u){auto* b=static_cast<std::string*>(u);if(s&&n>limit/s)return 0;const size_t bytes=s*n;if(b->size()+bytes>limit)return 0;b->append(p,bytes);return bytes;}
 struct JpegError {jpeg_error_mgr base;jmp_buf jump;};
 static void jpeg_fail(j_common_ptr p){longjmp(reinterpret_cast<JpegError*>(p->err)->jump,1);}
 static void jpeg_silent(j_common_ptr){}
+static std::mutex big_decode; // full-size pictures take a lot of memory: one at a time
 static SDL_Surface* decode(const std::string& bytes){
     if(bytes.size()<8)return nullptr;
+    std::unique_lock<std::mutex> big(big_decode,std::defer_lock);if(bytes.size()>compact_over)big.lock();
     SDL_Surface* surface=nullptr;
     if(png_sig_cmp(reinterpret_cast<png_const_bytep>(bytes.data()),0,8)==0){
         png_image image{};image.version=PNG_IMAGE_VERSION;
         if(!png_image_begin_read_from_memory(&image,bytes.data(),bytes.size()))return nullptr;
-        if(!image.width||!image.height||image.width>2048||image.height>2048){png_image_free(&image);return nullptr;}
+        if(!image.width||!image.height||image.width>4096||image.height>4096){png_image_free(&image);return nullptr;}
         image.format=PNG_FORMAT_RGBA;surface=SDL_CreateRGBSurfaceWithFormat(0,image.width,image.height,32,SDL_PIXELFORMAT_RGBA32);
         if(surface&&!png_image_finish_read(&image,nullptr,surface->pixels,surface->pitch,nullptr)){SDL_FreeSurface(surface);surface=nullptr;}png_image_free(&image);
     }else if(static_cast<unsigned char>(bytes[0])==0xff&&static_cast<unsigned char>(bytes[1])==0xd8){
@@ -55,7 +58,7 @@ static SDL_Surface* decode(const std::string& bytes){
         while(info.output_scanline<info.output_height){auto* row=static_cast<JSAMPLE*>(pending->pixels)+info.output_scanline*pending->pitch;jpeg_read_scanlines(&info,&row,1);}
         jpeg_finish_decompress(&info);jpeg_destroy_decompress(&info);surface=pending;
     }else{
-        int w=0,h=0;if(!WebPGetInfo(reinterpret_cast<const uint8_t*>(bytes.data()),bytes.size(),&w,&h)||w<=0||h<=0||w>2048||h>2048)return nullptr;
+        int w=0,h=0;if(!WebPGetInfo(reinterpret_cast<const uint8_t*>(bytes.data()),bytes.size(),&w,&h)||w<=0||h<=0||w>4096||h>4096)return nullptr;
         surface=SDL_CreateRGBSurfaceWithFormat(0,w,h,32,SDL_PIXELFORMAT_RGBA32);
         if(surface&&!WebPDecodeRGBAInto(reinterpret_cast<const uint8_t*>(bytes.data()),bytes.size(),static_cast<uint8_t*>(surface->pixels),surface->h*surface->pitch,surface->pitch)){SDL_FreeSurface(surface);return nullptr;}
     }
@@ -65,12 +68,39 @@ static SDL_Surface* decode(const std::string& bytes){
         if(small){SDL_BlitScaled(surface,nullptr,small,nullptr);SDL_FreeSurface(surface);surface=small;}
     }return surface;
 }
+// The disk cache keeps the picture already shrunk (JPEG, or PNG when it has transparency): a
+// ~1.7 MB poster becomes ~50 KB, so it loads fast and the cache holds far more of them.
+struct JpegOut {jpeg_error_mgr base;jmp_buf jump;};
+static void jpeg_out_fail(j_common_ptr p){longjmp(reinterpret_cast<JpegOut*>(p->err)->jump,1);}
+static std::string compact(SDL_Surface* s){
+    std::string out;if(!s||SDL_LockSurface(s)!=0)return out;
+    const bool rgba=s->format->format==SDL_PIXELFORMAT_RGBA32;bool opaque=true;
+    if(rgba)for(int y=0;y<s->h&&opaque;++y){const auto* row=static_cast<const unsigned char*>(s->pixels)+y*s->pitch;for(int x=0;x<s->w;++x)if(row[x*4+3]!=255){opaque=false;break;}}
+    if(!opaque){png_image image{};image.version=PNG_IMAGE_VERSION;image.width=s->w;image.height=s->h;image.format=PNG_FORMAT_RGBA;png_alloc_size_t size=0;
+        if(png_image_write_to_memory(&image,nullptr,&size,0,s->pixels,s->pitch,nullptr)&&size){out.resize(size);
+            if(!png_image_write_to_memory(&image,&out[0],&size,0,s->pixels,s->pitch,nullptr))out.clear();else out.resize(size);}
+        SDL_UnlockSurface(s);return out;}
+    if(!rgba&&s->format->format!=SDL_PIXELFORMAT_RGB24){SDL_UnlockSurface(s);return out;}
+    jpeg_compress_struct info{};JpegOut error{};info.err=jpeg_std_error(&error.base);error.base.error_exit=jpeg_out_fail;
+    unsigned char* volatile buffer=nullptr;unsigned long size=0;std::vector<unsigned char> line(static_cast<size_t>(s->w)*3);
+    if(setjmp(error.jump)){jpeg_destroy_compress(&info);if(buffer)std::free(buffer);SDL_UnlockSurface(s);return {};}
+    jpeg_create_compress(&info);unsigned char* mem=nullptr;jpeg_mem_dest(&info,&mem,&size);
+    info.image_width=s->w;info.image_height=s->h;info.input_components=3;info.in_color_space=JCS_RGB;jpeg_set_defaults(&info);jpeg_set_quality(&info,86,TRUE);
+    jpeg_start_compress(&info,TRUE);
+    while(info.next_scanline<info.image_height){const auto* row=static_cast<const unsigned char*>(s->pixels)+info.next_scanline*s->pitch;JSAMPROW r=line.data();
+        if(rgba){for(int x=0;x<s->w;++x){line[x*3]=row[x*4];line[x*3+1]=row[x*4+1];line[x*3+2]=row[x*4+2];}}else std::memcpy(line.data(),row,line.size());
+        jpeg_write_scanlines(&info,&r,1);buffer=mem;}
+    jpeg_finish_compress(&info);buffer=mem;if(mem&&size)out.assign(reinterpret_cast<char*>(mem),size);jpeg_destroy_compress(&info);if(mem)std::free(mem);
+    SDL_UnlockSurface(s);return out;}
+static void store(const std::string& path,const std::string& bytes){
+    const auto tmp=path+".tmp";std::ofstream f(tmp,std::ios::binary);f.write(bytes.data(),bytes.size());f.close();
+    if(f.good()){std::remove(path.c_str());std::rename(tmp.c_str(),path.c_str());}else std::remove(tmp.c_str());}
 static std::mutex cache_mutex; // several download threads write the disk cache
 static void trim_cache(){std::lock_guard<std::mutex> hold(cache_mutex);
     DIR* d=opendir(directory);if(!d)return;struct Item{std::string path;time_t time;size_t size;};std::vector<Item> files;size_t total=0;
     while(auto* e=readdir(d)){std::string name=e->d_name;if(name.size()!=20||name.substr(16)!=".img")continue;struct stat st{};const auto p=std::string(directory)+name;if(stat(p.c_str(),&st)==0&&S_ISREG(st.st_mode)){files.push_back({p,st.st_mtime,static_cast<size_t>(st.st_size)});total+=st.st_size;}}closedir(d);
     std::sort(files.begin(),files.end(),[](const Item& a,const Item& b){return a.time<b.time;});size_t count=files.size();
-    for(const auto& f:files){if(total<=64*1024*1024&&count<=256)break;if(std::remove(f.path.c_str())==0){total-=f.size;--count;}}
+    for(const auto& f:files){if(total<=96*1024*1024&&count<=2000)break;if(std::remove(f.path.c_str())==0){total-=f.size;--count;}}
 }
 struct Artwork::Impl {
     SDL_Renderer* renderer;std::mutex mutex;std::condition_variable wake;bool stop=false;std::vector<std::thread> workers;
@@ -96,6 +126,7 @@ struct Artwork::Impl {
                 std::ifstream f(path,std::ios::binary);bytes.assign(std::istreambuf_iterator<char>(f),{});
             }
             SDL_Surface* surface=decode(bytes);
+            if(surface&&bytes.size()>compact_over){const auto small=compact(surface);if(!small.empty()){store(path,small);trim_cache();}} // older full-size copy
             if(!surface&&!j.url.empty()){
                 bytes.clear();if(!c)c=curl_easy_init();else curl_easy_reset(c);if(c){if(CURLSH* share=http_share())curl_easy_setopt(c,CURLOPT_SHARE,share);
                     curl_easy_setopt(c,CURLOPT_URL,j.url.c_str());curl_easy_setopt(c,CURLOPT_CONNECTTIMEOUT,4L);curl_easy_setopt(c,CURLOPT_TIMEOUT,8L);
@@ -114,7 +145,7 @@ struct Artwork::Impl {
                     long code=0;const auto rc=curl_easy_perform(c);curl_easy_getinfo(c,CURLINFO_RESPONSE_CODE,&code);
                     if(rc==CURLE_OK&&code==200)surface=decode(bytes);
                 }
-                if(surface){const auto tmp=path+".tmp";std::ofstream f(tmp,std::ios::binary);f.write(bytes.data(),bytes.size());f.close();if(f.good()){std::remove(path.c_str());std::rename(tmp.c_str(),path.c_str());}trim_cache();}
+                if(surface){std::string small;if(bytes.size()>compact_over)small=compact(surface);store(path,small.empty()?bytes:small);trim_cache();}
             }
             {std::lock_guard<std::mutex> lock(mutex);ready.push_back({j.key,surface});}
         }if(c)curl_easy_cleanup(c);curl_global_cleanup();

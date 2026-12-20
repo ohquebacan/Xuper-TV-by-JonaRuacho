@@ -17,6 +17,7 @@ struct Entry {
     std::string query{};
     int page=1;
     std::string artwork{},artwork_cache{},description{};
+    std::vector<std::string> artwork_alts{}; // other pictures of the title: tried when the main one is landscape
     std::string show{};            // series or movie name, kept for Recientes
     std::string display_title{},badge{}; // UI only, never persisted
     std::string group{};           // home screen row this entry belongs to (UI only)
