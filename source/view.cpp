@@ -30,8 +30,14 @@ bool media_row(const Catalog& c,const Row& r){const auto k=c.entries[r.start].ki
 // Grid screens (categories, lists).
 constexpr int gap=18,left=34;
 // Inicio: full-bleed banner, then rows of 16:9 cards.
-constexpr int hero_h=392,art_h=122,media_h=art_h+52,small_h=64,card_w=216,hgap=16,hleft=56,per_row=5,row_title=36,
+constexpr int hero_h=352,art_h=122,small_h=64,card_w=216,hgap=16,hleft=56,per_row=5,row_title=36,
     content_top=72,content_bottom=666,footer_top=676;
+// Poster rows (Recientes, Mi lista): 2:3 covers with the title underneath, 7 per screen.
+constexpr int poster_w=136,poster_h=204,poster_caption=44,poster_per_row=7,media_h=poster_h+poster_caption;
+// Grid screens: poster grid (movies and series) and the compact category list.
+constexpr int grid_poster_w=140,grid_poster_h=210;
+bool poster_grid(const Catalog& c){return !c.entries.empty()&&c.entries[0].kind==EntryKind::Asset&&!wide(c);}
+bool category_grid(const Catalog& c){return !c.entries.empty()&&!wide(c)&&!detail(c)&&c.entries[0].kind!=EntryKind::Asset&&c.entries[0].kind!=EntryKind::Channel;}
 // Explorar: big tiles (TV en vivo, Peliculas, Series, Temas, Apoyar, Acerca de).
 bool explore_row(const Catalog& c,const Row& r){const auto k=c.entries[r.start].kind;
     return k==EntryKind::LiveSection||k==EntryKind::Section||k==EntryKind::Donation||k==EntryKind::About||k==EntryKind::Themes;}
@@ -141,11 +147,12 @@ void View::footer(const std::string& status,std::initializer_list<std::pair<cons
 }
 int View::columns(const Catalog& c)const{
     if(wide(c))return 3;
-    if(!c.entries.empty()&&c.entries[0].kind==EntryKind::Asset)return 5;
+    if(poster_grid(c))return 7;
     if(!c.entries.empty()&&c.entries[0].kind==EntryKind::Channel)return 4;
+    if(category_grid(c))return 4;
     return 3;
 }
-int View::page_size(const Catalog& c)const{const int col=columns(c);return col*(col==4?3:2);}
+int View::page_size(const Catalog& c)const{const int col=columns(c);return category_grid(c)?16:col*(col==4?3:2);}
 long View::move(const Catalog& c,size_t selected,int dx,int dy)const{
     if(c.entries.empty())return dy<0?-1:0;
     if(is_home(c)){
@@ -191,7 +198,7 @@ void View::draw_hero(const Catalog& c,size_t start,size_t len,size_t selected,in
     text(hleft,top+124,e.show.empty()?plain_title(e):e.show,white,640,display,TTF_FontHeight(display)+4);
     const int below=e.show.empty()?top+212:top+244; // movies have no episode line
     if(!e.show.empty())text(hleft,top+202,plain_title(e),white,640,font,30);
-    if(started){progress_bar({hleft,below,280,5},e.progress,strong);text(hleft+296,below-8,e.badge,muted,300,small,24);}
+    if(started){progress_bar({hleft,below,200,5},e.progress,strong);text(hleft+216,below-8,e.badge,muted,180,small,24);}
     int bx=hleft;
     for(size_t k=0;k<len;++k){const Entry& b=c.entries[start+k];const bool chosen=content&&selected==start+k;
         const bool primary=b.query!="open_series";const std::string caption=primary?(started?"Continuar":"Ver ahora"):"Episodios";
@@ -204,6 +211,20 @@ void View::draw_hero(const Catalog& c,size_t start,size_t len,size_t selected,in
         hits.push_back({btn,static_cast<int>(start+k)});bx+=btn.w+12;}
 }
 void View::fill_circle(int cx,int cy,int r,SDL_Color color){round({cx-r,cy-r,2*r,2*r},r,color);}
+// Poster card: 2:3 cover, progress on its bottom edge, title (and badge) underneath.
+// The focused poster grows 6 % around its centre and gets the thin ring.
+void View::draw_poster(const Entry& e,SDL_Rect r,bool chosen,bool badge){
+    const std::string name=e.display_title.empty()?plain_title(e):e.display_title;
+    const int caption_y=r.y+r.h+(chosen?14:9);
+    if(chosen){const int dx=r.w*3/100,dy=r.h*3/100;r={r.x-dx,r.y-dy,r.w+2*dx,r.h+2*dy};glow(r,10);}
+    round(r,10,card_alt);
+    if(e.artwork_cache.empty()||!image(e.artwork,e.artwork_cache,r,true)){ // still loading: a quiet placeholder with the name
+        round({r.x+12,r.y+r.h-26,r.w-24,6},3,mix(card_alt,white,0.10f));round({r.x+12,r.y+r.h-40,(r.w-24)*3/5,6},3,mix(card_alt,white,0.16f));
+        text(r.x+12,r.y+14,e.show.empty()?name:e.show,mix(card_alt,white,0.55f),r.w-24,small,TTF_FontHeight(small)*4);}
+    if(e.progress>=0){rect({r.x,r.y+r.h-4,r.w,4},{0,0,0,150});rect({r.x,r.y+r.h-4,static_cast<int>(r.w*std::min(1.0,e.progress)),4},strong);}
+    text(r.x+(chosen?r.w*3/100:0),caption_y,name,chosen?white:mix(white,muted,0.35f),r.w-(chosen?r.w*6/100:0),small,TTF_FontHeight(small)+2);
+    if(badge&&!e.badge.empty())text(r.x+(chosen?r.w*3/100:0),caption_y+22,e.badge,chosen?accent:muted,r.w,tiny,TTF_FontHeight(tiny)+2);
+}
 // Explorar tile: a panel card with a drawn icon in the accent, the section name and a hint.
 void View::draw_tile(const Entry& e,SDL_Rect t,bool chosen,size_t index){
     const SDL_Color bg=chosen?picked:card,fg=accent_n(index);const char* hint="";
@@ -215,7 +236,7 @@ void View::draw_tile(const Entry& e,SDL_Rect t,bool chosen,size_t index){
         case EntryKind::Themes:hint="Colores de la app";break;
         default:hint="Versión y créditos";break;}
     round(t,14,line);round({t.x+1,t.y+1,t.w-2,t.h-2},13,bg);
-    SDL_RenderSetClipRect(renderer,&t);fill_circle(t.x+t.w-38,t.y+34,50,mix(bg,fg,0.08f));SDL_RenderSetClipRect(renderer,nullptr);
+    fill_circle(t.x+t.w-46,t.y+42,30,mix(bg,fg,0.08f)); // inside the card, so the border stays whole
     const int ix=t.x+18,iy=t.y+18; // icon box 40x32
     if(e.kind==EntryKind::LiveSection){ // TV with antenna
         round({ix,iy+6,40,28},6,fg);round({ix+4,iy+10,32,20},4,bg);
@@ -253,26 +274,23 @@ void View::draw_home(const Catalog& c,size_t selected){
         text(hleft,top,r.title,white,600,title,30);
         const bool media=media_row(c,r);const int cy=top+row_title;
         const size_t focus=ri==current?selected-r.start:0;
-        const size_t first=focus<per_row?0:focus-per_row+1;
+        const size_t per=media?poster_per_row:per_row;const int step=media?poster_w+hgap:card_w+hgap;
+        const size_t first=focus<per?0:focus-per+1;
         const bool tiles=explore_row(c,r);
-        const int mid=cy+(media||tiles?art_h:small_h)/2-TTF_FontHeight(font)/2;
+        const int mid=cy+(media?poster_h:tiles?art_h:small_h)/2-TTF_FontHeight(font)/2;
         if(first>0)text(hleft-30,mid,"<",muted,20,font);
-        if(first+per_row<r.len)text(hleft+per_row*(card_w+hgap),mid,">",muted,20,font);
-        for(size_t k=first;k<r.len&&k<first+per_row;++k){const Entry& e=c.entries[r.start+k];const int x=hleft+static_cast<int>(k-first)*(card_w+hgap);
+        if(first+per<r.len)text(hleft+static_cast<int>(per)*step,mid,">",muted,20,font);
+        if(media){ // the focused poster grows, so it is drawn last to keep its ring on top
+            long focused=-1;
+            for(size_t k=first;k<r.len&&k<first+per;++k){const int x=hleft+static_cast<int>(k-first)*step;const SDL_Rect pr{x,cy,poster_w,poster_h};
+                hits.push_back({{x,cy,poster_w,media_h},static_cast<int>(r.start+k)});
+                if(content&&selected==r.start+k){focused=static_cast<long>(k);continue;}
+                draw_poster(c.entries[r.start+k],pr,false,true);}
+            if(focused>=0)draw_poster(c.entries[r.start+focused],{hleft+static_cast<int>(focused-first)*step,cy,poster_w,poster_h},true,true);
+            continue;
+        }
+        for(size_t k=first;k<r.len&&k<first+per;++k){const Entry& e=c.entries[r.start+k];const int x=hleft+static_cast<int>(k-first)*step;
             const bool chosen=content&&selected==r.start+k;
-            if(media){
-                const SDL_Rect a{x,cy,card_w,art_h};
-                if(chosen)glow(a,12);
-                round(a,12,card_alt);
-                const std::string title=e.display_title.empty()?plain_title(e):e.display_title;
-                if(e.artwork_cache.empty()||!image(e.artwork,e.artwork_cache,a,true)){
-                    text(x+14,cy+art_h-62,e.show.empty()?title:e.show,white,card_w-28,heading,TTF_FontHeight(heading)*2);}
-                if(e.progress>=0){rect({x,cy+art_h-4,card_w,4},{ink.r,ink.g,ink.b,190});rect({x,cy+art_h-4,static_cast<int>(card_w*std::min(1.0,e.progress)),4},strong);}
-                text(x,cy+art_h+8,title,white,card_w,small,TTF_FontHeight(small)+2);
-                text(x,cy+art_h+32,e.badge,chosen?accent:muted,card_w,tiny,TTF_FontHeight(tiny)+2);
-                hits.push_back({{x,cy,card_w,media_h},static_cast<int>(r.start+k)});
-                continue;
-            }
             if(tiles){const SDL_Rect t{x,cy,card_w,art_h};if(chosen)glow(t,14);draw_tile(e,t,chosen,k);hits.push_back({t,static_cast<int>(r.start+k)});continue;}
             const SDL_Rect cardr{x,cy,card_w,small_h};
             if(chosen)glow(cardr,12);
@@ -309,9 +327,27 @@ void View::draw_grid(const Catalog& c,size_t selected,bool full_memory){
         text(156,166,"Listo para ver",accent,800,small);
         text(156,192,c.description.empty()?"Elige una pelicula o un episodio para comenzar.":c.description,muted,1070,small,88);top=306;
     }
-    const int cols=columns(c),count=page_size(c),w=(1212-gap*(cols-1))/cols;
-    const int h=detail(c)?148:cols==5?222:cols==4?138:216;
+    const int cols=columns(c),count=page_size(c);
     const size_t start=(selected/count)*count;
+    if(poster_grid(c)){ // movies and series: 7 x 2 covers, the focused one drawn last so its ring stays on top
+        const int pgap=(1212-cols*grid_poster_w)/(cols-1);long focused=-1;
+        auto at=[&](size_t i){const int k=static_cast<int>(i-start);return SDL_Rect{left+(k%cols)*(grid_poster_w+pgap),top+(k/cols)*(grid_poster_h+52),grid_poster_w,grid_poster_h};};
+        for(size_t i=start;i<c.entries.size()&&i<start+count;++i){const SDL_Rect r=at(i);hits.push_back({{r.x,r.y,r.w,r.h+40},static_cast<int>(i)});
+            if(i==selected&&nav_focus<0){focused=static_cast<long>(i);continue;}
+            draw_poster(c.entries[i],r,false,false);}
+        if(focused>=0)draw_poster(c.entries[static_cast<size_t>(focused)],at(static_cast<size_t>(focused)),true,false);
+    }else if(category_grid(c)){ // categories and sections: 4 x 4 compact cards
+        const int w=(1212-gap*3)/4,h=(content_bottom-8-top-gap*3)/4;
+        for(size_t i=start;i<c.entries.size()&&i<start+count;++i){const auto& e=c.entries[i];const int k=static_cast<int>(i-start);
+            const SDL_Rect cr{left+(k%4)*(w+gap),top+(k/4)*(h+gap),w,h};const bool chosen=i==selected&&nav_focus<0;
+            if(chosen)glow(cr,12);
+            round(cr,12,chosen?picked:card);rect({cr.x,cr.y+18,3,h-36},chosen?accent:line);
+            text(cr.x+20,cr.y+16,e.display_title.empty()?e.title:e.display_title,white,w-36,font,TTF_FontHeight(font)*2+2);
+            if(!e.badge.empty())text(cr.x+20,cr.y+h-30,e.badge,chosen?accent:muted,w-36,tiny,TTF_FontHeight(tiny)+2);
+            hits.push_back({cr,static_cast<int>(i)});}
+    }else{
+    const int w=(1212-gap*(cols-1))/cols;
+    const int h=detail(c)?148:cols==5?222:cols==4?138:216;
     for(size_t i=start;i<c.entries.size()&&i<start+count;++i){const auto& e=c.entries[i];const int k=static_cast<int>(i-start),x=left+(k%cols)*(w+gap),y=top+(k/cols)*(h+gap);
         const bool chosen=i==selected&&nav_focus<0;const SDL_Rect cr{x,y,w,h};
         if(chosen)glow(cr,12);
@@ -331,6 +367,7 @@ void View::draw_grid(const Catalog& c,size_t selected,bool full_memory){
         if(!poster&&!channel)text(x+12,y+h-26,e.badge.empty()?label(e.kind,e.program_type):e.badge,e.badge.empty()?muted:accent,w-24,small,22);
         if(chosen&&favorite&&channel){round({x+w-40,y+10,28,24},12,strong);text(x+w-32,y+11,"*",on_accent,24,font);}
         hits.push_back({cr,static_cast<int>(i)});
+    }
     }
     if(c.entries.empty())text(36,200,c.title=="Mi lista"?"Tu lista esta vacia.\nEn una pelicula o serie pulsa R3 (o toca + Mi lista) para guardarla aqui.":c.title=="Favoritos"?"Tus canales favoritos apareceran aqui.\nSelecciona un canal y pulsa el stick derecho para guardarlo.":c.title=="Recientes"?"Aqui aparecera lo que veas, con el capitulo y el minuto donde te quedaste.":"No hay contenido para mostrar.",muted,900,font,150);
 }
