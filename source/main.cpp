@@ -13,6 +13,7 @@
 #include "playback_state.hpp"
 #include "saved_catalog.hpp"
 #include "support_info.hpp"
+#include "theme.hpp"
 #include <thread>
 #include <atomic>
 #ifdef __SWITCH__
@@ -63,7 +64,10 @@ int main(int argc,char** argv){
     std::ifstream input(path);xs::Catalog catalog=xs::read_m3u(input);
     std::string status="Conectando...";
     if(!input.is_open())status="No se pudo abrir catalog.m3u.";
-    xs::View view;std::string error;
+#ifdef __SWITCH__
+    const bool romfs=R_SUCCEEDED(romfsInit()); // OQB fonts live in the .nro
+#endif
+    xs::View view;std::string error;view.theme_index=xs::load_theme();view.oled_on=xs::load_oled();
     if(!view.open(error)){xs::trace("main:view_failed");std::fprintf(stderr,"Pantalla: %s\n",error.c_str());
 #ifdef __SWITCH__
         if(network)socketExit();
@@ -79,7 +83,8 @@ int main(int argc,char** argv){
 #endif
     );
     size_t selected=0;bool running=true,redraw=true,autoload=true;
-    int info_page=0; // 1 Apoyar, 2 Acerca de: full screen pages closed with B/A/Y or a touch
+    int info_page=0; // 1 Apoyar, 2 Acerca de, 3 Temas: full screen pages closed with B/A/Y or a touch
+    int theme_sel=view.theme_index,theme_saved=view.theme_index;bool oled_saved=view.oled_on;
     xs::Catalog root_catalog;
     std::atomic<bool> cancel_task{false};std::atomic<size_t> task_done{0},task_total{0};
     std::shared_ptr<xs::ServiceSession> session;
@@ -115,6 +120,7 @@ int main(int argc,char** argv){
         for(const char* type:{"1","0"}){auto i=std::find_if(root_catalog.entries.begin(),root_catalog.entries.end(),[&](const xs::Entry& e){return e.kind==xs::EntryKind::Section&&e.program_type==type;});
             if(i!=root_catalog.entries.end()){auto e=*i;e.group="Explorar";c.entries.push_back(std::move(e));}}
         if(xs::support_enabled()){xs::Entry donate;donate.title="Apoyar";donate.kind=xs::EntryKind::Donation;donate.group="Explorar";c.entries.push_back(donate);}
+        xs::Entry themes;themes.title="Temas";themes.kind=xs::EntryKind::Themes;themes.group="Explorar";c.entries.push_back(themes);
         xs::Entry about;about.title="Acerca de";about.kind=xs::EntryKind::About;about.group="Explorar";c.entries.push_back(about);
         return c;};
     auto wishlist=[&]{xs::Catalog c;c.title="Mi lista";c.entries=saved.wishlist;return c;};
@@ -158,7 +164,7 @@ int main(int argc,char** argv){
 #endif
         if(view.poll_images())redraw=true;
         if(redraw){view.favorite=!catalog.entries.empty()&&saved.contains(catalog.entries[std::min(selected,catalog.entries.size()-1)]);
-            {xs::Entry asset;view.wish_state=wish_target(asset)?(saved.wished(asset)?1:0):-1;}if(info_page==1)view.donation();else if(info_page==2)view.about();else view.draw(catalog,selected,status,full_memory);redraw=false;}
+            {xs::Entry asset;view.wish_state=wish_target(asset)?(saved.wished(asset)?1:0):-1;}if(info_page==1)view.donation();else if(info_page==2)view.about();else if(info_page==3)view.themes(theme_sel,theme_saved);else view.draw(catalog,selected,status,full_memory);redraw=false;}
         bool up=false,down=false,left=false,right=false,play=false,reload=false,login=autoload,search=false,back=false,next=false,previous=false,toggle_favorite=false;int nav_action=-1;autoload=false;SDL_Event event;
         while(SDL_PollEvent(&event)){
             if(event.type==SDL_QUIT)running=false;
@@ -207,6 +213,18 @@ int main(int argc,char** argv){
 #endif
         // On Inicio, L / R jump straight to the previous / next section (Mi lista / TV en vivo).
         if(catalog.title=="Inicio"&&view.nav_focus<0&&nav_action<0&&(next||previous)){nav_action=next?1:xs::View::tab_count-1;next=previous=false;}
+        // Temas: the d-pad applies each theme live; A saves, B restores, X toggles pure black.
+        if(info_page==3){
+            int sel=theme_sel;bool oled=view.oled_on;
+            if(left&&sel%4>0)--sel;if(right&&sel%4<3&&sel+1<xs::theme_count)++sel;
+            if(up&&sel>=4)sel-=4;if(down&&sel+4<xs::theme_count)sel+=4;
+            if(search)oled=!oled;
+            if(sel!=theme_sel||oled!=view.oled_on){theme_sel=sel;view.set_theme(sel,oled);redraw=true;}
+            if(play){status=xs::save_theme(theme_sel,view.oled_on)?std::string("Tema ")+xs::themes[theme_sel].name+" guardado.":"No se pudo guardar el tema en la SD.";
+                theme_saved=theme_sel;oled_saved=view.oled_on;info_page=0;redraw=true;}
+            else if(back){view.set_theme(theme_saved,oled_saved);theme_sel=theme_saved;info_page=0;redraw=true;}
+            SDL_Delay(10);continue;
+        }
         if(info_page){if(back||play||login){info_page=0;redraw=true;}SDL_Delay(10);continue;}
         if(view.nav_focus>=0){
             if(left){view.nav_focus=(view.nav_focus+xs::View::tab_count-1)%xs::View::tab_count;redraw=true;}if(right){view.nav_focus=(view.nav_focus+1)%xs::View::tab_count;redraw=true;}
@@ -290,6 +308,7 @@ int main(int argc,char** argv){
                 xs::Entry entry=catalog.entries[selected];
                 if(entry.kind==xs::EntryKind::Donation){info_page=1;redraw=true;continue;}
                 if(entry.kind==xs::EntryKind::About){info_page=2;redraw=true;continue;}
+                if(entry.kind==xs::EntryKind::Themes){theme_sel=theme_saved=view.theme_index;oled_saved=view.oled_on;info_page=3;redraw=true;continue;}
                 if(entry.kind==xs::EntryKind::LiveSection||entry.kind==xs::EntryKind::Favorites||entry.kind==xs::EntryKind::Resume){
                     history.emplace_back(catalog,selected);catalog={};catalog.title=entry.title;
                     if(entry.kind==xs::EntryKind::LiveSection){for(const auto& e:root_catalog.entries)if(e.kind==xs::EntryKind::Category)catalog.entries.push_back(e);view.active_nav=1;}
@@ -337,7 +356,7 @@ int main(int argc,char** argv){
                     bool continue_playback=true;
                     while(continue_playback){continue_playback=false;const auto current=catalog.entries[selected];
                         std::string source=current.source;std::vector<std::pair<std::string,std::string>> headers;
-                        xs::PlaybackOptions options;options.font=view.font;const std::string show=!current.show.empty()?current.show:(current.kind==xs::EntryKind::Episode&&catalog.title!="Recientes"&&catalog.title!="Favoritos")?catalog.title:"";
+                        xs::PlaybackOptions options;options.font=view.font;options.accent=view.c_accent;options.strong=view.c_strong;options.panel=view.c_panel;options.picked=view.c_picked;options.line=view.c_line;const std::string show=!current.show.empty()?current.show:(current.kind==xs::EntryKind::Episode&&catalog.title!="Recientes"&&catalog.title!="Favoritos")?catalog.title:"";
                         options.title=show.empty()||current.title.rfind("Reproducir: ",0)==0?current.title:show+" | "+current.title;
                         options.variant=variant;options.start=start>0?start:current.kind==xs::EntryKind::Episode?playback_history.position(current.content_id):0;options.speed=speed;options.volume=volume;options.auto_next=auto_next;options.paused=keep_paused;
                         options.preferred_subtitle=subtitle_language;options.auto_reloads=auto_reloads;options.last_auto_reload=last_auto_reload;
@@ -385,6 +404,7 @@ int main(int argc,char** argv){
     }
     xs::trace("main:close_view");view.close();
 #ifdef __SWITCH__
+    if(romfs)romfsExit();
     if(network)socketExit();
 #endif
     xs::trace("main:exit");return 0;

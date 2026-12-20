@@ -1,6 +1,7 @@
 #pragma once
 #include "catalog.hpp"
 #include "artwork.hpp"
+#include "theme.hpp"
 #include <SDL.h>
 #include <SDL_ttf.h>
 #include <string>
@@ -20,6 +21,11 @@ public:
     void splash(const std::string& status);
     void donation(); // Apoyar: datos de include/support_info.hpp
     void about();    // Acerca de: version y creditos
+    void themes(int selected,int current); // Temas: grid of OQB palettes, applied live
+    // OQB theme (include/theme.hpp). The c_* copies feed the video player overlay.
+    void set_theme(int index,bool oled);
+    int theme_index=0;bool oled_on=false;
+    SDL_Color c_accent{},c_strong{},c_panel{},c_picked{},c_line{};
     bool poll_images(){return images&&images->poll();}
     int columns(const Catalog& catalog)const;
     int page_size(const Catalog& catalog)const;
@@ -30,7 +36,7 @@ public:
     int hit(const Catalog& catalog,size_t selected,int x,int y)const;
     void close();~View(){close();}
 private:
-    TTF_Font *small=nullptr,*large=nullptr,*heading=nullptr,*display=nullptr,*tiny=nullptr;
+    TTF_Font *small=nullptr,*large=nullptr,*heading=nullptr,*display=nullptr,*tiny=nullptr,*title=nullptr,*mono=nullptr;
     std::unique_ptr<Artwork> images;
     SDL_Rect tabs[tab_count]{};
     std::vector<std::pair<SDL_Rect,int>> hits;
@@ -46,7 +52,7 @@ private:
     void footer(const std::string& status,std::initializer_list<std::pair<const char*,const char*>> hints);
     void draw_home(const Catalog& c,size_t selected);
     void fill_circle(int cx,int cy,int r,SDL_Color color);
-    void draw_tile(const Entry& e,SDL_Rect r,bool chosen);
+    void draw_tile(const Entry& e,SDL_Rect r,bool chosen,size_t index);
     void draw_hero(const Catalog& c,size_t start,size_t len,size_t selected,int top,bool content);
     void draw_grid(const Catalog& c,size_t selected,bool full_memory);
     void draw_wide_card(const Entry& e,SDL_Rect r,bool chosen);

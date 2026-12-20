@@ -8,6 +8,8 @@
 namespace xs {
 struct PlaybackOptions {
     TTF_Font* font=nullptr;
+    // OQB theme colours for the overlay (accent: text and selection, strong: bars).
+    SDL_Color accent{157,234,154,255},strong{52,213,131,255},panel{18,23,17,255},picked{22,40,28,255},line{42,51,39,255};
     std::string title;
     std::vector<std::string> variants,items;
     std::vector<std::string> subtitles;

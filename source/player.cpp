@@ -394,22 +394,22 @@ std::string play(const std::string& source,SDL_Renderer* renderer,const std::vec
         const Uint32 now=SDL_GetTicks();paused=flag("pause");
         if(fresh||now-last_draw>=100){last_draw=now;SDL_SetRenderDrawColor(renderer,0,0,0,255);SDL_RenderClear(renderer);SDL_RenderCopy(renderer,texture,nullptr,nullptr);
             if(options.font&&(menu||paused||now<visible_until)){
-                SDL_SetRenderDrawBlendMode(renderer,SDL_BLENDMODE_BLEND);SDL_SetRenderDrawColor(renderer,10,17,28,230);
+                SDL_SetRenderDrawBlendMode(renderer,SDL_BLENDMODE_BLEND);SDL_SetRenderDrawColor(renderer,options.panel.r,options.panel.g,options.panel.b,230);
                 SDL_Rect panel{20,menu?35:526,1240,menu?650:175};SDL_RenderFillRect(renderer,&panel);
-                const SDL_Color white{238,243,250,255},cyan{73,219,223,255},muted{180,192,209,255};
+                const SDL_Color white{242,242,242,255},cyan=options.accent,muted{160,160,160,255};
                 if(menu){draw_text(48,48,options.title.empty()?"Reproductor":options.title,white);
                     draw_text(48,84,page==0?"A: elegir | izq/der: ajustar | B: volver":"A: seleccionar | B: ajustes",muted);
                     auto rows=menu_rows();const int start=selection/10*10;
                     for(int i=start;i<static_cast<int>(rows.size())&&i<start+10;++i){const int y=130+(i-start)*41;
-                        if(i==selection){SDL_SetRenderDrawColor(renderer,28,63,78,255);SDL_Rect highlight{35,y-2,1207,39};SDL_RenderFillRect(renderer,&highlight);}
+                        if(i==selection){SDL_SetRenderDrawColor(renderer,options.picked.r,options.picked.g,options.picked.b,255);SDL_Rect highlight{35,y-2,1207,39};SDL_RenderFillRect(renderer,&highlight);}
                         draw_text(50,y,(i==selection?"> ":"  ")+rows[i].label,i==selection?cyan:white,1150);}
                     draw_text(48,650,"Opciones "+std::to_string(start+1)+"-"+std::to_string(std::min(start+10,static_cast<int>(rows.size())))+" / "+std::to_string(rows.size())+"  |  Arriba/abajo: navegar",muted);
                     draw_text(48,560,notice.empty()?"L/R: anterior/siguiente | Y: cambiar audio":notice,cyan,1150);
                 }else{draw_text(44,539,(paused?"PAUSA  ":"")+options.title,white);draw_text(44,578,"A: pausa | X/+: opciones | Y: audio | izq/der: 10 s | ZL/ZR: 60 s | B: salir",muted);}
                 const double pos=property("time-pos"),duration=property("duration");
                 draw_text(48,menu?606:618,clock(pos)+(duration>0?" / "+clock(duration):" / EN VIVO"),white);
-                SDL_SetRenderDrawColor(renderer,65,79,94,255);SDL_Rect bar{330,menu?619:631,870,8};SDL_RenderFillRect(renderer,&bar);
-                if(duration>0){bar.w=static_cast<int>(870*std::clamp(pos/duration,0.0,1.0));SDL_SetRenderDrawColor(renderer,73,219,223,255);SDL_RenderFillRect(renderer,&bar);}
+                SDL_SetRenderDrawColor(renderer,options.line.r,options.line.g,options.line.b,255);SDL_Rect bar{330,menu?619:631,870,8};SDL_RenderFillRect(renderer,&bar);
+                if(duration>0){bar.w=static_cast<int>(870*std::clamp(pos/duration,0.0,1.0));SDL_SetRenderDrawColor(renderer,options.strong.r,options.strong.g,options.strong.b,255);SDL_RenderFillRect(renderer,&bar);}
                 if(!menu&&!notice.empty())draw_text(44,660,notice,cyan);
                 SDL_SetRenderDrawBlendMode(renderer,SDL_BLENDMODE_NONE);
             }SDL_RenderPresent(renderer);
