@@ -46,8 +46,13 @@ constexpr int live_rows=8;
 // Series or movie page: every entry is a video of the same title.
 bool detail_view(const Catalog& c){
     if(c.entries.empty()||c.title=="Recientes"||c.title=="Favoritos"||c.title=="Mi lista"||c.title=="Inicio")return false;
-    for(const auto& e:c.entries)if(e.kind!=EntryKind::Episode||e.series_id!=c.entries[0].series_id)return false;
-    return true;}
+    bool same=true,seasons=true;
+    for(const auto& e:c.entries){if(e.kind!=EntryKind::Episode)return false;same&=e.series_id==c.entries[0].series_id;seasons&=e.season>0;}
+    return same||seasons;}
+// Seasons of a grouped series page: [first, end) index ranges in order.
+std::vector<std::pair<size_t,size_t>> season_ranges(const Catalog& c){std::vector<std::pair<size_t,size_t>> out;
+    for(size_t i=0;i<c.entries.size();++i){if(out.empty()||c.entries[i].season!=c.entries[out.back().first].season)out.push_back({i,i+1});else out.back().second=i+1;}
+    if(out.size()==1&&c.entries[0].season==0)out.clear();return out;}
 bool live_list(const Catalog& c){return !c.entries.empty()&&c.entries[0].kind==EntryKind::Channel&&!wide(c);}
 bool category_grid(const Catalog& c){return !c.entries.empty()&&!wide(c)&&!detail(c)&&c.entries[0].kind!=EntryKind::Asset&&c.entries[0].kind!=EntryKind::Channel;}
 // Explorar: big tiles (TV en vivo, Peliculas, Series, Temas, Apoyar, Acerca de).
@@ -204,6 +209,9 @@ long View::move(const Catalog& c,size_t selected,int dx,int dy)const{
         return static_cast<long>(selected);
     }
     const size_t cols=static_cast<size_t>(columns(c)),n=c.entries.size();
+    if(dx&&detail_view(c)){const auto ranges=season_ranges(c);if(ranges.size()>1){size_t at=0;for(size_t k=0;k<ranges.size();++k)if(selected>=ranges[k].first&&selected<ranges[k].second)at=k;
+        const long to=static_cast<long>(at)+dx;if(to<0||to>=static_cast<long>(ranges.size()))return static_cast<long>(selected);
+        const auto& r=ranges[static_cast<size_t>(to)];for(size_t i=r.first;i<r.second;++i)if(c.entries[i].progress<0.97)return static_cast<long>(i);return static_cast<long>(r.first);}}
     if(dy<0)return selected<cols?-1:static_cast<long>(selected-cols);
     if(dy>0){if(selected/cols==(n-1)/cols)return static_cast<long>(selected);return static_cast<long>(std::min(selected+cols,n-1));}
     if(dx<0)return static_cast<long>(selected>0?selected-1:0);
@@ -266,12 +274,18 @@ void View::draw_hero(const Catalog& c,size_t start,size_t len,size_t selected,in
 void View::fill_circle(int cx,int cy,int r,SDL_Color color){round({cx-r,cy-r,2*r,2*r},r,color);}
 // ---- Category cards: a genre icon on a coloured gradient, a country flag, a big year, or a clean card ----
 namespace {
-enum class Icon{None,Ball,News,Music,Kids,Film,Series,Star,Play,Heart,Globe,Mask,Book};
-struct CategoryLook{Icon icon=Icon::None;SDL_Color tint{0,0,0,0};std::string flag,year;};
+// What a category card shows: a Lucide icon (romfs/icons) on a colour, a country flag or a big year.
+struct CategoryLook{std::string icon;SDL_Color tint{0,0,0,0};std::string flag,year;};
 CategoryLook category_look(const std::string& name){
     const std::string k=logo_key(name);CategoryLook look;
     auto has=[&](std::initializer_list<const char*> words){for(const char* w:words)if(k.find(w)!=std::string::npos)return true;return false;};
-    // Countries first (a "Mexico deportes" category still reads as Mexico).
+    auto set=[&](const char* icon,SDL_Color tint){look.icon=icon;look.tint=tint;};
+    // Streaming services: a play-screen icon on the service's own colour.
+    static const struct{const char* word;SDL_Color tint;} services[]={{"netflix",{176,18,28,255}},{"hbo",{92,44,196,255}},{"prime",{18,104,176,255}},
+        {"amazon",{18,104,176,255}},{"disney",{22,58,170,255}},{"appletv",{88,90,100,255}},{"apple",{88,90,100,255}},{"hulu",{22,140,84,255}},{"paramount",{22,84,200,255}},
+        {"starplus",{150,40,120,255}},{"vix",{214,90,24,255}},{"peacock",{60,60,70,255}},{"crunchyroll",{230,110,30,255}},{"plutotv",{60,40,140,255}},{"hbomax",{40,60,190,255}}};
+    for(const auto& sv:services)if(k.find(sv.word)!=std::string::npos){set("tv-minimal-play",sv.tint);return look;}
+    // Countries (a "Mexico deportes" category still reads as Mexico).
     static const std::pair<const char*,const char*> countries[]={{"colombia","co"},{"mexico","mx"},{"venezuela","ve"},{"peru","pe"},{"argentina","ar"},{"chile","cl"},
         {"ecuador","ec"},{"bolivia","bo"},{"paraguay","py"},{"uruguay","uy"},{"costarica","cr"},{"panama","pa"},{"guatemala","gt"},{"honduras","hn"},{"elsalvador","sv"},
         {"nicaragua","ni"},{"dominicana","do"},{"cuba","cu"},{"puertorico","pr"},{"espana","es"},{"estadosunidos","us"},{"usa","us"},{"brasil","br"},{"portugal","pt"},
@@ -279,75 +293,78 @@ CategoryLook category_look(const std::string& name){
     for(const auto& [word,code]:countries)if(k.find(word)!=std::string::npos){look.flag=std::string("https://flagcdn.com/w160/")+code+".png";return look;}
     for(size_t i=0;i+4<=k.size();++i)if((k.compare(i,2,"19")==0||k.compare(i,2,"20")==0)&&std::isdigit(static_cast<unsigned char>(k[i+2]))&&std::isdigit(static_cast<unsigned char>(k[i+3]))
         &&(i+4==k.size()||!std::isdigit(static_cast<unsigned char>(k[i+4])))&&(i==0||!std::isdigit(static_cast<unsigned char>(k[i-1])))){look.year=k.substr(i+2,2);return look;}
-    if(has({"deport","futbol","sport","liga","espn","nba","nfl","ufc","box","f1","tenis"})){look.icon=Icon::Ball;look.tint={46,140,86,255};}
-    else if(has({"noticia","news","informa"})){look.icon=Icon::News;look.tint={176,52,52,255};}
-    else if(has({"music","musica","radio","concierto","karaoke"})){look.icon=Icon::Music;look.tint={124,64,196,255};}
-    else if(has({"infantil","kids","nino","anima","anime","caricatura","familia","disney"})){look.icon=Icon::Kids;look.tint={214,118,40,255};}
-    else if(has({"document","natural","ciencia","historia","viaje","cultura"})){look.icon=Icon::Globe;look.tint={40,128,150,255};}
-    else if(has({"romance","romant","amor","novela","telenovela"})){look.icon=Icon::Heart;look.tint={196,60,110,255};}
-    else if(has({"comedia","humor","show","reality","entreten","variedad"})){look.icon=Icon::Mask;look.tint={196,150,40,255};}
-    else if(has({"popular","top","tendencia","masvisto","destacad","recomend","premi"})){look.icon=Icon::Star;look.tint={200,160,40,255};}
-    else if(has({"trailer","estreno","nuevo","novedad","reciente","proximamente"})){look.icon=Icon::Play;look.tint={60,96,200,255};}
-    else if(has({"serie","temporada","dorama","kdrama"})){look.icon=Icon::Series;look.tint={40,140,130,255};}
-    else if(has({"pelicula","cine","movie","accion","terror","drama","suspenso","thriller","aventura","ficcion","fantasia","western","guerra","crimen"})){look.icon=Icon::Film;look.tint={70,80,170,255};}
-    else if(has({"religio","cristian","catolic","fe","educa","cocina","salud"})){look.icon=Icon::Book;look.tint={120,100,70,255};}
+    // Genres, most specific first.
+    if(has({"terror","horror","miedo","zombi"}))set("ghost",{112,36,58,255});
+    else if(has({"cienciaficcion","scifi","sciencefiction","espacial"}))set("rocket",{36,86,170,255});
+    else if(has({"fantas","magia"}))set("wand-sparkles",{116,64,184,255});
+    else if(has({"crimen","crime","policia","policiaco","mafia","gangster"}))set("fingerprint-pattern",{64,70,112,255});
+    else if(has({"misterio","mystery","detective"}))set("search",{58,72,128,255});
+    else if(has({"suspens","thriller","intriga"}))set("eye",{84,58,124,255});
+    else if(has({"accion","action","artesmarciales"}))set("swords",{186,68,36,255});
+    else if(has({"aventura","adventure"}))set("compass",{34,124,106,255});
+    else if(has({"guerra","belic","militar"}))set("shield",{96,100,60,255});
+    else if(has({"historia","histor","biograf","epoca"}))set("landmark",{128,96,56,255});
+    else if(has({"anima","anime","caricatura","cartoon","dibujo"}))set("palette",{196,84,138,255});
+    else if(has({"infantil","kids","nino","bebe","preescolar"}))set("blocks",{216,124,36,255});
+    else if(has({"familia","family"}))set("users",{196,116,48,255});
+    else if(has({"comedia","comedy","humor"}))set("party-popper",{196,150,36,255});
+    else if(has({"romance","romant","amor","love"}))set("heart",{190,56,104,255});
+    else if(has({"telenovela","novela","dorama","kdrama"}))set("heart",{150,64,128,255});
+    else if(has({"drama"}))set("drama",{140,56,78,255});
+    else if(has({"musical","music","musica","concierto","karaoke","videoclip"}))set("headphones",{120,62,192,255});
+    else if(has({"radio"}))set("radio",{110,70,170,255});
+    else if(has({"deport","futbol","sport","liga","espn","nba","nfl","ufc","boxeo","tenis","beisbol"}))set("trophy",{40,134,80,255});
+    else if(has({"noticia","news","informa","politic"}))set("newspaper",{170,48,48,255});
+    else if(has({"document","ciencia","science","cultura","viaje","travel"}))set("earth",{36,122,146,255});
+    else if(has({"naturaleza","nature","animal","mascota"}))set("paw-print",{56,128,64,255});
+    else if(has({"religio","cristian","catolic","iglesia","evangel"}))set("church",{116,96,68,255});
+    else if(has({"cocina","cook","gastronom","chef"}))set("chef-hat",{186,104,44,255});
+    else if(has({"educa","escuela","aprende"}))set("graduation-cap",{54,104,166,255});
+    else if(has({"reality","talkshow","entrevista","podcast"}))set("mic-vocal",{170,80,120,255});
+    else if(has({"entreten","variedad","show","espectaculo"}))set("sparkles",{182,140,40,255});
+    else if(has({"premi","oscar","award","clasico","classic"}))set("award",{186,146,40,255});
+    else if(has({"popular","top","tendencia","masvisto","destacad","recomend","trending"}))set("flame",{204,86,36,255});
+    else if(has({"estreno","nuevo","novedad","reciente"}))set("star",{56,92,196,255});
+    else if(has({"trailer","proximamente","pronto"}))set("clapperboard",{84,84,150,255});
+    else if(k=="all"||has({"todo","todas","todos"}))set("layout-grid",{70,90,110,255});
+    else if(has({"serie","temporada"}))set("tv-minimal",{36,134,124,255});
+    else if(has({"pelicula","cine","movie","film","teatral"}))set("film",{66,76,160,255});
     return look;
 }
 }
-// Outline helpers in white: ring, thick line.
-void View::ring(int cx,int cy,int r,int t,SDL_Color c){std::vector<SDL_Point> pts;pts.reserve(static_cast<size_t>(8*r*t));
-    for(int y=-r;y<=r;++y)for(int x=-r;x<=r;++x){const int d=x*x+y*y;if(d<=r*r&&d>=(r-t)*(r-t))pts.push_back({cx+x,cy+y});}
-    SDL_SetRenderDrawColor(renderer,c.r,c.g,c.b,c.a);SDL_RenderDrawPoints(renderer,pts.data(),static_cast<int>(pts.size()));}
-void View::thick_line(int x1,int y1,int x2,int y2,int t,SDL_Color c){SDL_SetRenderDrawColor(renderer,c.r,c.g,c.b,c.a);
-    for(int a=-t/2;a<=t/2;++a)for(int b=-t/2;b<=t/2;++b)SDL_RenderDrawLine(renderer,x1+a,y1+b,x2+a,y2+b);}
-void View::draw_icon(int which,int cx,int cy,SDL_Color c){const Icon icon=static_cast<Icon>(which);const int r=24;
-    switch(icon){
-    case Icon::Ball:ring(cx,cy,r,3,c);thick_line(cx-r+2,cy,cx+r-2,cy,3,c);thick_line(cx,cy-r+2,cx,cy+r-2,3,c);break;
-    case Icon::News:round({cx-r,cy-r,2*r,2*r},6,c);round({cx-r+3,cy-r+3,2*r-6,2*r-6},4,{0,0,0,90});
-        for(int k=0;k<3;++k)rect({cx-r+10,cy-12+k*11,2*r-20-(k==2?12:0),3},c);break;
-    case Icon::Music:fill_circle(cx-12,cy+14,8,c);fill_circle(cx+14,cy+8,8,c);rect({cx-6,cy-20,3,34},c);rect({cx+19,cy-26,3,34},c);thick_line(cx-5,cy-20,cx+20,cy-26,4,c);break;
-    case Icon::Kids:ring(cx,cy,r,3,c);fill_circle(cx-8,cy-6,3,c);fill_circle(cx+8,cy-6,3,c);
-        for(int x=-11;x<=11;++x){const int y=static_cast<int>(std::sqrt(std::max(0,144-x*x))*0.6);rect({cx+x,cy+3+y,2,3},c);}break;
-    case Icon::Film:round({cx-r,cy-r+10,2*r,2*r-14},5,c);round({cx-r+3,cy-r+13,2*r-6,2*r-20},3,{0,0,0,90});
-        for(int k=0;k<4;++k)thick_line(cx-r+4+k*13,cy-r+8,cx-r+12+k*13,cy-r-2,3,c);break;
-    case Icon::Series:for(int k=2;k>=0;--k){const SDL_Rect f{cx-r+k*6,cy-r+8-k*6+12,2*r-12,2*r-24};round(f,5,c);round({f.x+3,f.y+3,f.w-6,f.h-6},3,{0,0,0,static_cast<Uint8>(k?140:90)});}break;
-    case Icon::Star:for(int k=0;k<5;++k){const double pi=3.14159265358979,a=-pi/2+k*2*pi/5,b=a+2*pi*2/5;
-            thick_line(cx+static_cast<int>(r*std::cos(a)),cy+static_cast<int>(r*std::sin(a)),cx+static_cast<int>(r*std::cos(b)),cy+static_cast<int>(r*std::sin(b)),3,c);}break;
-    case Icon::Play:ring(cx,cy,r,3,c);SDL_SetRenderDrawColor(renderer,c.r,c.g,c.b,c.a);
-        for(int col=0;col<16;++col){const int half=(16-col)*9/16;SDL_RenderDrawLine(renderer,cx-5+col,cy-half,cx-5+col,cy+half);}break;
-    case Icon::Heart:fill_circle(cx-9,cy-6,11,c);fill_circle(cx+9,cy-6,11,c);SDL_SetRenderDrawColor(renderer,c.r,c.g,c.b,c.a);
-        for(int y=0;y<22;++y)SDL_RenderDrawLine(renderer,cx-19+y,cy-2+y,cx+19-y,cy-2+y);break;
-    case Icon::Globe:ring(cx,cy,r,3,c);thick_line(cx-r+2,cy,cx+r-2,cy,2,c);
-        for(int y=-r+3;y<=r-3;++y){const int w=static_cast<int>(std::sqrt(std::max(0,r*r-y*y))*0.45);SDL_RenderDrawPoint(renderer,cx-w,cy+y);SDL_RenderDrawPoint(renderer,cx+w,cy+y);SDL_RenderDrawPoint(renderer,cx-w-1,cy+y);SDL_RenderDrawPoint(renderer,cx+w+1,cy+y);}break;
-    case Icon::Mask:ring(cx,cy,r,3,c);fill_circle(cx-8,cy-6,3,c);fill_circle(cx+8,cy-6,3,c);rect({cx-11,cy+6,22,4},c);rect({cx-11,cy+6,3,8},c);rect({cx+8,cy+6,3,8},c);rect({cx-11,cy+13,22,3},c);break;
-    case Icon::Book:round({cx-r,cy-r+6,r-2,2*r-12},4,c);round({cx+2,cy-r+6,r-2,2*r-12},4,c);rect({cx-1,cy-r+6,2,2*r-12},{0,0,0,120});break;
-    default:break;}
-}
 void View::draw_category(const Entry& e,SDL_Rect cr,bool chosen){
-    const CategoryLook look=category_look(e.title);const int w=cr.w,h=cr.h;
+    CategoryLook look=category_look(e.title);const int w=cr.w,h=cr.h;
+    const size_t covers=std::min<size_t>(3,e.previews.size()/2);
+    if(covers&&look.icon.empty()){look.tint=mix(card,accent,0.5f);look.flag.clear();look.year.clear();}
     if(chosen)glow(cr,12);
     round(cr,12,chosen?picked:card);
-    if(look.icon!=Icon::None){ // vertical gradient of the genre colour, clipped to the rounded card
+    if(!look.icon.empty()||covers){ // vertical gradient of the genre colour, clipped to the rounded card
         const SDL_Color base=chosen?picked:card;
         for(int y=0;y<h;++y){const int rr=12;const double dy=y<rr?rr-y-0.5:y>=h-rr?y-(h-rr)+0.5:0;
             const int inset=dy>0?rr-static_cast<int>(std::sqrt(std::max(0.0,rr*rr-dy*dy))):0;const SDL_Color col=mix(base,look.tint,0.62f-0.5f*static_cast<float>(y)/static_cast<float>(h));
             SDL_SetRenderDrawColor(renderer,col.r,col.g,col.b,255);SDL_RenderDrawLine(renderer,cr.x+inset,cr.y+y,cr.x+w-1-inset,cr.y+y);}
-        draw_icon(static_cast<int>(look.icon),cr.x+w-46,cr.y+40,{255,255,255,235});
+        if(covers){ // a fan of real covers from the category, front one on the right
+            const int ph=h-28,pw=ph*2/3,step=pw*2/5;
+            for(size_t k=0;k<covers;++k){const int back=static_cast<int>(covers-1-k);
+                const SDL_Rect r{cr.x+w-14-pw-back*step,cr.y+14+back*5,pw,ph-back*10};
+                round({r.x+4,r.y+5,r.w,r.h},6,{0,0,0,120});round(r,6,card_alt);
+                image(e.previews[k*2],e.previews[k*2+1],r,true);
+                if(back)rect(r,{0,0,0,static_cast<Uint8>(60*back)});}
+        }else{const std::string url="romfs:/icons/"+look.icon+".png";image(url,artwork_key(url),{cr.x+w-68,cr.y+14,52,52},false);}
     }else if(!look.flag.empty()){
         const SDL_Rect f{cr.x+w-96,cr.y+14,80,52};round({f.x-1,f.y+3,f.w+2,f.h},6,{0,0,0,90});
         if(!image(look.flag,artwork_key(look.flag),f,true))round(f,6,card_alt);
     }else if(!look.year.empty()){
-        const SDL_Color ghost=mix(chosen?picked:card,accent,0.38f);text(cr.x+w-16-text_width(look.year,display),cr.y+2,look.year,ghost,200,display);
-    }else{ // plain category: soft accent wash and the initial as a watermark
-        for(int y=0;y<h/2;++y){SDL_SetRenderDrawColor(renderer,accent.r,accent.g,accent.b,static_cast<Uint8>(22-22*y/(h/2)));SDL_RenderDrawLine(renderer,cr.x+10,cr.y+y+1,cr.x+w-11,cr.y+y+1);}
-        std::string initial;for(char ch:e.title)if(std::isalnum(static_cast<unsigned char>(ch))){initial=static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));break;}
-        text(cr.x+w-20-text_width(initial,display),cr.y+2,initial,mix(chosen?picked:card,white,0.08f),120,display);
+        const SDL_Color ghost=mix(chosen?picked:card,accent,0.5f);text(cr.x+w-16-text_width(look.year,display),cr.y+2,look.year,ghost,200,display);
+    }else{ // anything else: a clean card with a short accent line
+        rect({cr.x+18,cr.y+20,28,3},chosen?accent:mix(card,accent,0.55f));
     }
     const std::string name=e.display_title.empty()?e.title:e.display_title;
-    const int name_h=std::min(2*TTF_FontLineSkip(title),text_height(name,title,w-40));
+    const int text_w=covers?w-36-(((h-28)*2/3)+static_cast<int>(covers-1)*((h-28)*2/3*2/5))-6:w-36;
+    const int name_h=std::min(2*TTF_FontLineSkip(title),text_height(name,title,text_w));
     const int ty=cr.y+h-(e.badge.empty()?18:38)-name_h;
-    text(cr.x+18,ty,name,white,w-36,title,2*TTF_FontLineSkip(title));
-    if(!e.badge.empty())text(cr.x+18,cr.y+h-32,e.badge,chosen?white:mix(white,muted,0.4f),w-36,tiny,TTF_FontHeight(tiny)+2);
+    text(cr.x+18,ty,name,white,text_w,title,2*TTF_FontLineSkip(title));
+    if(!e.badge.empty())text(cr.x+18,cr.y+h-32,e.badge,chosen?white:mix(white,muted,0.4f),text_w,tiny,TTF_FontHeight(tiny)+2);
 }
 // Poster card: 2:3 cover, progress on its bottom edge, title (and badge) underneath.
 // The focused poster grows 6 % around its centre and gets the thin ring.
@@ -360,6 +377,8 @@ void View::draw_poster(const Entry& e,SDL_Rect r,bool chosen,bool badge){
         round({r.x+12,r.y+r.h-26,r.w-24,6},3,mix(card_alt,white,0.10f));round({r.x+12,r.y+r.h-40,(r.w-24)*3/5,6},3,mix(card_alt,white,0.16f));
         text(r.x+12,r.y+14,e.show.empty()?name:e.show,mix(card_alt,white,0.55f),r.w-24,small,TTF_FontHeight(small)*4);}
     if(e.progress>=0){rect({r.x,r.y+r.h-4,r.w,4},{0,0,0,150});rect({r.x,r.y+r.h-4,static_cast<int>(r.w*std::min(1.0,e.progress)),4},strong);}
+    if(e.season_ids.size()>1){const std::string seasons=std::to_string(e.season_ids.size())+" temporadas";const int pw=text_width(seasons,tiny)+16;
+        round({r.x+8,r.y+8,pw,24},12,{0,0,0,190});text(r.x+16,r.y+8+(24-TTF_FontHeight(tiny))/2,seasons,white,pw,tiny);}
     text(r.x+(chosen?r.w*3/100:0),caption_y,name,chosen?white:mix(white,muted,0.35f),r.w-(chosen?r.w*6/100:0),small,TTF_FontHeight(small)+2);
     if(badge&&!e.badge.empty())text(r.x+(chosen?r.w*3/100:0),caption_y+22,e.badge,chosen?accent:muted,r.w,tiny,TTF_FontHeight(tiny)+2);
 }
@@ -476,22 +495,24 @@ void View::draw_detail(const Catalog& c,size_t selected){
     for(int y=0;y<160;++y){SDL_SetRenderDrawColor(renderer,ink.r,ink.g,ink.b,static_cast<Uint8>(y*255/160));SDL_RenderDrawLine(renderer,0,560+y,1279,560+y);}
     // Left column.
     const int lx=hleft,lw=movie?620:540;int y=100;
-    size_t watched=0;for(const auto& e:c.entries)if(e.progress>=0.97)++watched;
-    std::string kind=movie?"PELÍCULA":"SERIE  ·  "+std::to_string(c.entries.size())+(c.entries.size()==1?" EPISODIO":" EPISODIOS");
+    const auto ranges=season_ranges(c);size_t season_at=0;for(size_t k=0;k<ranges.size();++k)if(sel>=ranges[k].first&&sel<ranges[k].second)season_at=k;
+    const size_t s0=ranges.empty()?0:ranges[season_at].first,s1=ranges.empty()?c.entries.size():ranges[season_at].second;
+    size_t watched=0;for(size_t i=s0;i<s1;++i)if(c.entries[i].progress>=0.97)++watched;
+    std::string kind=movie?"PELÍCULA":"SERIE  ·  "+(ranges.size()>1?std::to_string(ranges.size())+" TEMPORADAS  ·  ":std::string())+std::to_string(c.entries.size())+(c.entries.size()==1?" EPISODIO":" EPISODIOS");
     text(lx,y,kind,accent,lw,tiny);y+=24;
     const std::string name=c.title.empty()?episode_parts(c.entries[0].title).second:c.title;
     const int name_h=std::min(2*TTF_FontHeight(display)+4,text_height(name,display,lw));
     text(lx,y,name,white,lw,display,2*TTF_FontHeight(display)+4);y+=name_h+10;
     {int cx=lx;auto chip=[&](const std::string& label){if(label.empty())return;const int w=text_width(label,small)+20;
             round({cx,y,w,28},6,{255,255,255,26});text(cx+10,y+(28-TTF_FontHeight(small))/2,label,white,w,small);cx+=w+8;};
-        chip(c.year);chip(c.rating.empty()?"":"TMDB "+c.rating);if(!movie)chip(std::to_string(c.entries.size())+" episodios");chip(wish_state==1?"En Mi lista":"");
+        chip(c.year);chip(c.rating.empty()?"":"TMDB "+c.rating);if(ranges.size()>1)chip(std::to_string(ranges.size())+" temporadas");else if(!movie)chip(std::to_string(c.entries.size())+" episodios");chip(wish_state==1?"En Mi lista":"");
         if(cx>lx)y+=44;}
     if(!c.description.empty()){const int most=4*TTF_FontLineSkip(small)+2;text(lx,y,c.description,mix(white,muted,0.25f),lw,small,most);y+=std::min(most,text_height(c.description,small,lw))+30;}
     else y+=8;
     // Buttons: play the selected episode (A) and Mi lista (R3).
     const Entry& cur=c.entries[sel];const auto parts=episode_parts(cur.title);
     const bool started=cur.progress>0&&cur.progress<0.97;
-    const std::string play=movie?(started?"Continuar":"Ver ahora"):std::string(started?"Continuar":"Ver")+(parts.first.empty()?"":" episodio "+parts.first);
+    const std::string play=movie?(started?"Continuar":"Ver ahora"):std::string(started?"Continuar":"Ver")+(ranges.size()>1?" T"+std::to_string(cur.season)+(parts.first.empty()?"":" · E"+parts.first):parts.first.empty()?"":" episodio "+parts.first);
     const SDL_Rect b1{lx,y,text_width(play,font)+72,52};
     if(content&&movie)glow(b1,12);
     round(b1,12,strong);{const int px=b1.x+22,cy=b1.y+26;SDL_SetRenderDrawColor(renderer,on_accent.r,on_accent.g,on_accent.b,255);
@@ -502,10 +523,11 @@ void View::draw_detail(const Catalog& c,size_t selected){
     y+=52+28;
     if(movie){if(started){progress_bar({lx,y,240,5},cur.progress,strong);text(lx+256,y-9,cur.badge,muted,300,small);}}
     else if(y<600){
-        text(lx,y,"Tu progreso",white,300,small);text(lx+text_width("Tu progreso",small)+10,y,std::to_string(watched)+" de "+std::to_string(c.entries.size())+" vistos",muted,300,small);y+=30;
-        const size_t n=c.entries.size();
+        const std::string label=ranges.size()>1?"Tu progreso  ·  Temporada "+std::to_string(cur.season):"Tu progreso";
+        text(lx,y,label,white,400,small);text(lx+text_width(label,small)+10,y,std::to_string(watched)+" de "+std::to_string(s1-s0)+" vistos",muted,300,small);y+=30;
+        const size_t n=s1-s0;
         if(n<=40){const int gap=4,w=std::max(4,(lw-gap*static_cast<int>(n-1))/static_cast<int>(n));
-            for(size_t i=0;i<n;++i){const double p=c.entries[i].progress;round({lx+static_cast<int>(i)*(w+gap),y,w,6},3,p>=0.97?strong:p>0?mix(line,strong,0.5f):line);}}
+            for(size_t i=0;i<n;++i){const double p=c.entries[s0+i].progress;round({lx+static_cast<int>(i)*(w+gap),y,w,6},3,p>=0.97?strong:p>0?mix(line,strong,0.5f):line);}}
         else progress_bar({lx,y,lw,6},n?static_cast<double>(watched)/static_cast<double>(n):0,strong);
     }
     // Right side: the poster for a movie, the episode list for a series.
@@ -514,15 +536,29 @@ void View::draw_detail(const Catalog& c,size_t selected){
         return;}
     const SDL_Rect panel{640,96,584,566};
     round(panel,16,line);round({panel.x+1,panel.y+1,panel.w-2,panel.h-2},15,{card.r,card.g,card.b,236});
-    text(panel.x+24,panel.y+20,"Episodios",white,300,title);
-    {const std::string count=std::to_string(sel+1)+" de "+std::to_string(c.entries.size());text(panel.x+panel.w-24-text_width(count,small),panel.y+22,count,muted,200,small);}
-    constexpr int rows=6,row_h=78;const size_t n=c.entries.size();
-    const size_t first=n<=rows?0:std::min(n-rows,sel>2?sel-2:0);
-    for(size_t i=first;i<n&&i<first+rows;++i){const Entry& e=c.entries[i];const auto ep=episode_parts(e.title);
-        const SDL_Rect r{panel.x+12,panel.y+64+static_cast<int>(i-first)*row_h,panel.w-24,row_h-8};const bool chosen=content&&i==sel;
+    int list_top=panel.y+64;
+    if(ranges.size()>1){ // season tabs, scrolled so the active one shows
+        std::vector<std::string> labels;std::vector<int> widths;int total=0;
+        for(const auto& r:ranges){labels.push_back("Temporada "+std::to_string(c.entries[r.first].season));widths.push_back(text_width(labels.back(),small)+28);total+=widths.back()+8;}
+        int x0=panel.x+20;const int room=panel.w-40;int offset=0;{int before=0;for(size_t k=0;k<season_at;++k)before+=widths[k]+8;if(before+widths[season_at]>room)offset=before+widths[season_at]-room;}
+        const int left=panel.x+20,right=panel.x+panel.w-20;bool more_left=false,more_right=false;
+        for(size_t k=0;k<labels.size();++k){const SDL_Rect pill{x0-offset,panel.y+18,widths[k],36};const bool on=k==season_at;x0+=widths[k]+8;
+            if(pill.x<left){more_left=true;continue;}if(pill.x+pill.w>right){more_right=true;continue;}
+            round(pill,18,on?white:mix(card,white,0.08f));text(pill.x+14,pill.y+(36-TTF_FontHeight(small))/2,labels[k],on?ink:mix(white,muted,0.2f),pill.w,small);}
+        if(more_left)text(panel.x+6,panel.y+24,"‹",muted,14,small);if(more_right)text(right+4,panel.y+24,"›",muted,14,small);(void)total;
+        const std::string count=std::to_string(s1-s0)+" episodios";text(panel.x+panel.w-24-text_width(count,tiny),panel.y+64,count,muted,200,tiny);
+        list_top=panel.y+86;
+    }else{
+        text(panel.x+24,panel.y+20,"Episodios",white,300,title);
+        const std::string count=std::to_string(sel+1)+" de "+std::to_string(c.entries.size());text(panel.x+panel.w-24-text_width(count,small),panel.y+22,count,muted,200,small);
+    }
+    const int row_h=78,rows=(panel.y+panel.h-12-list_top)/row_h;const size_t n=s1-s0,vis=static_cast<size_t>(std::max(1,rows));
+    const size_t local=sel-s0,first=s0+(n<=vis?0:std::min(n-vis,local>2?local-2:0));
+    for(size_t i=first;i<s1&&i<first+vis;++i){const Entry& e=c.entries[i];const auto ep=episode_parts(e.title);
+        const SDL_Rect r{panel.x+12,list_top+static_cast<int>(i-first)*row_h,panel.w-24,row_h-8};const bool chosen=content&&i==sel;
         if(chosen){glow(r,12);round(r,12,picked);}
         const SDL_Rect box{r.x+12,r.y+11,72,48};round(box,8,chosen?mix(card_alt,accent,0.15f):card_alt);
-        const std::string num=ep.first.empty()?std::to_string(i+1):ep.first;
+        const std::string num=ep.first.empty()?std::to_string(i-s0+1):ep.first;
         text(box.x+(box.w-text_width(num,heading))/2,box.y+(box.h-TTF_FontHeight(heading))/2,num,chosen?accent:white,box.w,heading);
         if(e.progress>0){rect({box.x,box.y+box.h-4,box.w,4},{0,0,0,140});rect({box.x,box.y+box.h-4,static_cast<int>(box.w*std::min(1.0,e.progress)),4},strong);}
         const bool done=e.progress>=0.97;const int tw=r.w-120-(done?36:0);
@@ -531,8 +567,9 @@ void View::draw_detail(const Catalog& c,size_t selected){
         if(done){fill_circle(r.x+r.w-26,r.y+r.h/2,12,strong);SDL_SetRenderDrawColor(renderer,on_accent.r,on_accent.g,on_accent.b,255);
             const int cx=r.x+r.w-26,cy=r.y+r.h/2;for(int k=0;k<2;++k){SDL_RenderDrawLine(renderer,cx-6,cy+k,cx-2,cy+4+k);SDL_RenderDrawLine(renderer,cx-2,cy+4+k,cx+6,cy-4+k);}}
         hits.push_back({r,static_cast<int>(i)});}
-    if(n>rows){const int track=panel.h-84,bar=std::max(30,track*rows/static_cast<int>(n));const int by=panel.y+70+static_cast<int>((track-bar)*static_cast<long>(first)/static_cast<long>(n-rows));
-        round({panel.x+panel.w-8,panel.y+70,3,track},1,{255,255,255,20});round({panel.x+panel.w-8,by,3,bar},1,accent);}
+    if(n>vis){const int track=panel.y+panel.h-14-list_top,bar=std::max(30,track*static_cast<int>(vis)/static_cast<int>(n));
+        const int by=list_top+static_cast<int>((track-bar)*static_cast<long>(first-s0)/static_cast<long>(n-vis));
+        round({panel.x+panel.w-8,list_top,3,track},1,{255,255,255,20});round({panel.x+panel.w-8,by,3,bar},1,accent);}
 }
 void View::draw_live(const Catalog& c,size_t selected){
     char num[16];
@@ -660,7 +697,8 @@ void View::draw(const Catalog& c,size_t selected,const std::string& status,bool 
     if(home){draw_home(c,selected);
         footer(status,{{"A","Abrir"},{"B","Volver"},{"X","Buscar"},{"L / R","Sección"},{"ZL / ZR","Fila"},{"+","Salir"}});}
     else{draw_grid(c,selected,full_memory);
-        if(detail_view(c))footer(status,{{"A","Reproducir"},{"B","Volver"},{"R3","Mi lista"},{"ZL / ZR","Página"},{"L / R","Sección"},{"+","Salir"}});
+        if(detail_view(c)&&season_ranges(c).size()>1)footer(status,{{"A","Reproducir"},{"B","Volver"},{"Izq / Der","Temporada"},{"R3","Mi lista"},{"L / R","Sección"},{"+","Salir"}});
+        else if(detail_view(c))footer(status,{{"A","Reproducir"},{"B","Volver"},{"R3","Mi lista"},{"ZL / ZR","Página"},{"L / R","Sección"},{"+","Salir"}});
         else if(live_list(c))footer(status,{{"A","Ver"},{"B","Volver"},{"R3","Favorito"},{"L / R","Sección"},{"ZL / ZR","Página"},{"+","Salir"}});
         else footer(status,{{"A","Abrir"},{"B","Volver"},{"X","Buscar"},{"R3","Favorito"},{"L / R","Sección"},{"ZL / ZR","Página"},{"+","Salir"}});}
     top_bar(home);

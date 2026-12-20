@@ -60,9 +60,6 @@ private:
     void draw_live(const Catalog& c,size_t selected);
     void draw_detail(const Catalog& c,size_t selected);
     void draw_category(const Entry& e,SDL_Rect r,bool chosen);
-    void draw_icon(int which,int cx,int cy,SDL_Color c);
-    void ring(int cx,int cy,int r,int t,SDL_Color c);
-    void thick_line(int x1,int y1,int x2,int y2,int t,SDL_Color c);
     int text_height(const std::string& message,TTF_Font* type,int width);
     void draw_hero(const Catalog& c,size_t start,size_t len,size_t selected,int top,bool content);
     void draw_grid(const Catalog& c,size_t selected,bool full_memory);

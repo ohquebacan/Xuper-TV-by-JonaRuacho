@@ -20,6 +20,9 @@ struct Entry {
     std::string show{};            // series or movie name, kept for Recientes
     std::string display_title{},badge{}; // UI only, never persisted
     std::string group{};           // home screen row this entry belongs to (UI only)
+    std::vector<std::string> previews{}; // category card covers: url, key, url, key... (UI only)
+    std::vector<std::string> season_ids{}; // series grouped from "T1", "T2"...: "number|contentId|title" (UI only)
+    int season=0;                  // season of an episode in a grouped series page (UI only)
     double progress=-1;            // 0..1 watched, -1 unknown (UI only)
 };
 struct Catalog { std::vector<Entry> entries; std::vector<std::string> warnings; std::string title{},description{},artwork{},artwork_cache{};

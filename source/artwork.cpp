@@ -79,6 +79,15 @@ struct Artwork::Impl {
     void run(){
         curl_global_init(CURL_GLOBAL_DEFAULT);
         while(true){Job j;{std::unique_lock<std::mutex> lock(mutex);wake.wait(lock,[&]{return stop||!jobs.empty();});if(stop)break;j=jobs.front();jobs.pop_front();}
+            // Pictures that ship inside the app (romfs:/icons/...): read them directly, never cached on the SD.
+            if(j.url.rfind("romfs:/",0)==0){
+#ifdef __SWITCH__
+                std::ifstream f(j.url,std::ios::binary);
+#else
+                std::ifstream f("romfs/"+j.url.substr(7),std::ios::binary);
+#endif
+                std::string local((std::istreambuf_iterator<char>(f)),{});SDL_Surface* surface=decode(local);
+                {std::lock_guard<std::mutex> lock(mutex);ready.push_back({j.key,surface});}continue;}
             std::string bytes;const auto path=std::string(directory)+j.key+".img";struct stat st{};
             if(stat(path.c_str(),&st)==0&&st.st_size>0&&static_cast<size_t>(st.st_size)<=limit&&(j.url.empty()||std::time(nullptr)-st.st_mtime<30*86400)){
                 std::ifstream f(path,std::ios::binary);bytes.assign(std::istreambuf_iterator<char>(f),{});
@@ -114,13 +123,14 @@ Artwork::~Artwork()=default;
 SDL_Texture* Artwork::get(const std::string& url,const std::string& key){
     auto& p=*impl;if(key.size()!=16||key.find_first_not_of("0123456789abcdef")!=std::string::npos)return nullptr;
     const auto i=p.textures.find(key);if(i!=p.textures.end()){i->second.used=++p.clock;return i->second.value;}
-    if(!url.empty()&&(!valid_source(url)||(url.rfind("http://",0)!=0&&url.rfind("https://",0)!=0)))return nullptr;
+    const bool bundled=url.rfind("romfs:/icons/",0)==0&&url.find("..")==std::string::npos; // icons shipped in the app
+    if(!bundled&&!url.empty()&&(!valid_source(url)||(url.rfind("http://",0)!=0&&url.rfind("https://",0)!=0)))return nullptr;
     std::lock_guard<std::mutex> lock(p.mutex);if(p.failed.count(key)||p.pending.count(key)||p.jobs.size()>=20)return nullptr;
     p.pending.insert(key);p.jobs.push_back({url,key});p.wake.notify_one();return nullptr;
 }
 bool Artwork::poll(){auto& p=*impl;std::deque<Impl::Ready> ready;{std::lock_guard<std::mutex> lock(p.mutex);ready.swap(p.ready);}
     for(auto& r:ready){p.pending.erase(r.key);if(!r.surface){p.failed.insert(r.key);continue;}auto* t=SDL_CreateTextureFromSurface(p.renderer,r.surface);SDL_FreeSurface(r.surface);if(!t){p.failed.insert(r.key);continue;}
-        if(p.textures.size()>=48){auto old=std::min_element(p.textures.begin(),p.textures.end(),[](const auto& a,const auto& b){return a.second.used<b.second.used;});SDL_DestroyTexture(old->second.value);p.textures.erase(old);}
+        if(p.textures.size()>=80){auto old=std::min_element(p.textures.begin(),p.textures.end(),[](const auto& a,const auto& b){return a.second.used<b.second.used;});SDL_DestroyTexture(old->second.value);p.textures.erase(old);}
         p.textures.emplace(r.key,Impl::Texture{t,++p.clock});
     }return !ready.empty();
 }

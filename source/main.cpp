@@ -17,6 +17,14 @@
 #include "logos.hpp"
 #include "tmdb.hpp"
 #include <thread>
+#include <map>
+#include <set>
+#include <deque>
+#include <mutex>
+#include <condition_variable>
+#include <ctime>
+#include <sys/stat.h>
+#include <regex>
 #include <atomic>
 #ifdef __SWITCH__
 #include <switch.h>
@@ -150,9 +158,49 @@ int main(int argc,char** argv){
             featured.push_back(std::move(f));}
     };
     int hero_index=0;
+    // Series that the service lists once per season ("The Office T8", "Temporada 2", "Season 3", "S04")
+    // become one card; opening it loads every season and the page shows them as season tabs.
+    auto season_of=[](const std::string& title,std::string& base)->int{
+        static const std::regex pattern(R"(^(.*?)[\s\-:|(\[]+(?:t|temp\.?|temporada|season|s)\s*0*([0-9]{1,2})\s*[)\]]?\s*$)",std::regex::icase);
+        std::smatch m;
+        if(std::regex_match(title,m,pattern)&&m[1].length()>0){base=m[1].str();while(!base.empty()&&(base.back()==' '||base.back()=='-'||base.back()==':'))base.pop_back();
+            if(!base.empty())return std::atoi(m[2].str().c_str());}
+        base=title;return 0;};
+    auto group_seasons=[&](xs::Catalog& c){
+        bool any=false;for(const auto& e:c.entries)if(e.kind==xs::EntryKind::Asset&&e.program_type=="0"){any=true;break;}
+        if(!any)return;
+        std::map<std::string,size_t> at;std::vector<xs::Entry> out;out.reserve(c.entries.size());
+        auto add=[](xs::Entry& g,const std::string& id){const auto bar=id.find('|'),bar2=id.find('|',bar+1);const std::string cid=id.substr(bar+1,bar2-bar-1);
+            for(const auto& x:g.season_ids)if(x.find("|"+cid+"|")!=std::string::npos)return;g.season_ids.push_back(id);};
+        for(auto& e:c.entries){
+            if(e.kind!=xs::EntryKind::Asset||e.program_type!="0"){out.push_back(std::move(e));continue;}
+            std::string base;std::vector<std::string> ids=e.season_ids;
+            if(ids.empty()){const int n=season_of(e.title,base);ids.push_back(std::to_string(n>0?n:1)+"|"+e.content_id+"|"+e.title);}else base=e.title;
+            const std::string key=xs::search_key(base);const auto found=at.find(key);
+            if(found==at.end()){xs::Entry g=std::move(e);g.title=base;g.display_title.clear();g.season_ids.clear();for(const auto& id:ids)add(g,id);at[key]=out.size();out.push_back(std::move(g));}
+            else{auto& g=out[found->second];for(const auto& id:ids)add(g,id);if(g.artwork.empty()){g.artwork=e.artwork;g.artwork_cache=e.artwork_cache;}}
+        }
+        for(auto& g:out)if(g.season_ids.size()>1){
+            std::sort(g.season_ids.begin(),g.season_ids.end(),[](const std::string& a,const std::string& b){return std::atoi(a.c_str())<std::atoi(b.c_str());});
+            g.badge=std::to_string(g.season_ids.size())+" temporadas";}
+        c.entries=std::move(out);};
+    // Every season of a grouped series in one page; episodes carry their season number.
+    auto load_seasons=[&](const xs::Entry& group)->xs::BrowseResult{
+        xs::BrowseResult all;all.catalog.title=group.title;std::string last_status;
+        for(const auto& id:group.season_ids){
+            const auto bar=id.find('|'),bar2=id.find('|',bar+1);const int number=std::atoi(id.c_str());
+            xs::Entry season=group;season.season_ids.clear();season.content_id=id.substr(bar+1,bar2-bar-1);season.title=id.substr(bar2+1);
+            const auto r=xs::service_browse(session,season);if(!r.ok){last_status=r.status;continue;}
+            if(all.catalog.description.empty())all.catalog.description=r.catalog.description;
+            if(all.catalog.artwork.empty()){all.catalog.artwork=r.catalog.artwork;all.catalog.artwork_cache=r.catalog.artwork_cache;}
+            for(auto e:r.catalog.entries){e.season=number;all.catalog.entries.push_back(std::move(e));}}
+        all.ok=!all.catalog.entries.empty();
+        all.status=all.ok?std::to_string(group.season_ids.size())+" temporadas. A: reproducir; izq/der: temporada; B: volver.":(last_status.empty()?"No se pudieron abrir las temporadas.":last_status);
+        return all;};
     // Series / movie page: TMDB backdrop, year and rating when the build has a key (runs in the loader thread).
-    auto decorate=[](xs::Catalog& c,bool series){xs::TmdbInfo info;
-        if(c.title.empty()||!xs::tmdb_lookup(c.title,series,info))return;
+    auto decorate=[&](xs::Catalog& c,bool series){xs::TmdbInfo info;
+        std::string base;season_of(c.title,base);
+        if(base.empty()||!xs::tmdb_lookup(base,series,info))return;
         if(!info.backdrop.empty()){c.backdrop=info.backdrop;c.backdrop_cache=xs::artwork_key(c.backdrop);}
         if(c.artwork.empty()&&!info.poster.empty()){c.artwork=info.poster;c.artwork_cache=xs::artwork_key(c.artwork);}
         c.year=info.year;if(c.description.empty())c.description=info.overview;
@@ -191,10 +239,12 @@ int main(int argc,char** argv){
         if(!e.series_id.empty()){asset={};asset.kind=xs::EntryKind::Asset;asset.content_id=e.series_id;asset.program_type="0";asset.column_id=e.column_id;
             asset.title=catalog.title;asset.artwork=catalog.artwork;asset.artwork_cache=catalog.artwork_cache;return true;}
         return false;};
+    // Service calls never overlap: the loader and the category-cover worker take turns.
+    std::mutex service_mutex;
     auto load=[&](auto task,const std::string& message,bool splash=false){
         cancel_task=false;task_done=0;task_total=0;std::atomic<bool> complete{false};
         const auto started=SDL_GetTicks();if(splash)view.splash(message);
-        std::thread worker([&]{task();complete.store(true);});
+        std::thread worker([&]{{std::lock_guard<std::mutex> hold(service_mutex);task();}complete.store(true);});
         while(!complete.load()||(splash&&SDL_GetTicks()-started<1100)){
             SDL_Event e;while(SDL_PollEvent(&e)){if(e.type==SDL_QUIT){running=false;cancel_task=true;}if(e.type==SDL_KEYDOWN&&(e.key.keysym.sym==SDLK_ESCAPE||e.key.keysym.sym==SDLK_b))cancel_task=true;}
 #ifdef __SWITCH__
@@ -232,14 +282,59 @@ int main(int argc,char** argv){
         for(auto& e:more.catalog.entries){
             if(e.kind!=xs::EntryKind::VodPage&&e.kind!=xs::EntryKind::SearchPage&&!e.content_id.empty()&&std::find(seen.begin(),seen.end(),e.content_id)!=seen.end())continue;
             catalog.entries.push_back(std::move(e));}
-        selected=std::min(selected,catalog.entries.size()-1);mark_progress(catalog);
+        const std::string keep=catalog.entries[std::min(selected,catalog.entries.size()-1)].content_id;
+        group_seasons(catalog);selected=std::min(selected,catalog.entries.size()-1);
+        for(size_t i=0;i<catalog.entries.size();++i)if(catalog.entries[i].content_id==keep){selected=i;break;}
+        mark_progress(catalog);
         status=std::to_string(catalog.entries.size()-(catalog.entries.back().kind==xs::EntryKind::VodPage||catalog.entries.back().kind==xs::EntryKind::SearchPage?1:0))+" títulos cargados.";
         return true;};
+
+    // Movie and series category cards show three real covers from that category. A worker asks the
+    // service for each category's first page in the background; covers are kept on the SD for 3 days.
+#ifdef __SWITCH__
+    const char* previews_path="sdmc:/config/xupertv-nx/portadas.tsv";
+#else
+    const char* previews_path="portadas.tsv";
+#endif
+    struct PreviewJob{std::shared_ptr<xs::ServiceSession> session;xs::Entry category;std::string key;};
+    std::mutex preview_mutex;std::condition_variable preview_wake;std::deque<PreviewJob> preview_jobs;
+    std::map<std::string,std::pair<long,std::vector<std::string>>> previews;std::set<std::string> preview_asked;bool preview_stop=false;
+    {std::ifstream f(previews_path);std::string line;const long now=static_cast<long>(std::time(nullptr));
+        while(std::getline(f,line)){std::vector<std::string> cols;size_t at=0;
+            while(at<=line.size()){const size_t tab=line.find('\t',at);cols.push_back(line.substr(at,tab==std::string::npos?std::string::npos:tab-at));if(tab==std::string::npos)break;at=tab+1;}
+            if(cols.size()<2)continue;const long when=std::atol(cols[1].c_str());if(now-when>3L*86400)continue;
+            previews[cols[0]]={when,std::vector<std::string>(cols.begin()+2,cols.end())};}}
+    auto save_previews=[&]{
+#ifdef __SWITCH__
+        mkdir("sdmc:/config",0777);mkdir("sdmc:/config/xupertv-nx",0777);
+#endif
+        std::ofstream f(previews_path,std::ios::trunc);for(const auto& [k,v]:previews){f<<k<<'\t'<<v.first;for(const auto& x:v.second)f<<'\t'<<x;f<<'\n';}};
+    std::thread preview_worker([&]{
+        for(;;){PreviewJob job;
+            {std::unique_lock<std::mutex> lock(preview_mutex);preview_wake.wait(lock,[&]{return preview_stop||!preview_jobs.empty();});if(preview_stop)return;job=preview_jobs.front();preview_jobs.pop_front();}
+            xs::BrowseResult r;{std::lock_guard<std::mutex> hold(service_mutex);r=xs::service_browse(job.session,job.category);}
+            std::vector<std::string> found;
+            if(r.ok)for(const auto& e:r.catalog.entries)if(e.kind==xs::EntryKind::Asset&&!e.artwork.empty()&&found.size()<6){
+                found.push_back(e.artwork);found.push_back(e.artwork_cache.empty()?xs::artwork_key(e.artwork):e.artwork_cache);}
+            std::lock_guard<std::mutex> lock(preview_mutex);
+            if(r.ok){previews[job.key]={static_cast<long>(std::time(nullptr)),found};save_previews();}
+        }});
+    // Fills the covers of the category cards on screen, asking the worker for the missing ones.
+    auto fill_previews=[&]()->bool{
+        if(!session||catalog.entries.empty()||catalog.entries[0].kind!=xs::EntryKind::VodCategory)return false;
+        bool changed=false;std::lock_guard<std::mutex> lock(preview_mutex);
+        for(auto& e:catalog.entries){if(e.kind!=xs::EntryKind::VodCategory||!e.previews.empty()||e.column_id<0)continue;
+            const std::string key=e.program_type+":"+std::to_string(e.column_id);
+            const auto found=previews.find(key);
+            if(found!=previews.end()){if(!found->second.second.empty()){e.previews=found->second.second;changed=true;}continue;}
+            if(preview_asked.insert(key).second){xs::Entry page=e;page.page=1;preview_jobs.push_back({session,page,key});preview_wake.notify_one();}}
+        return changed;};
     while(running){
 #ifdef __SWITCH__
         if(!appletMainLoop())break;
 #endif
         if(view.poll_images())redraw=true;
+        if(!info_page&&fill_previews())redraw=true;
         if(redraw){view.favorite=!catalog.entries.empty()&&saved.contains(catalog.entries[std::min(selected,catalog.entries.size()-1)]);
             {xs::Entry asset;view.wish_state=wish_target(asset)?(saved.wished(asset)?1:0):-1;}if(info_page==1)view.donation();else if(info_page==2)view.about();else if(info_page==3)view.themes(theme_sel,theme_saved);else view.draw(catalog,selected,status,full_memory);redraw=false;}
         bool up=false,down=false,left=false,right=false,play=false,reload=false,login=autoload,search=false,back=false,next=false,previous=false,toggle_favorite=false,section_next=false,section_prev=false;int nav_action=-1;autoload=false;SDL_Event event;
@@ -434,7 +529,8 @@ int main(int argc,char** argv){
                    entry.kind==xs::EntryKind::VodPage||entry.kind==xs::EntryKind::SearchPage){
                     status="Cargando contenido...";view.draw(catalog,selected,status,full_memory);
                     xs::trace("catalog:browse_begin");
-                    xs::BrowseResult result;load([&]{result=entry.kind==xs::EntryKind::Category?xs::service_channels(session,entry.column_id):xs::service_browse(session,entry);
+                    xs::BrowseResult result;load([&]{result=entry.kind==xs::EntryKind::Category?xs::service_channels(session,entry.column_id):entry.kind==xs::EntryKind::Asset&&entry.season_ids.size()>1?load_seasons(entry):xs::service_browse(session,entry);
+                        if(result.ok)group_seasons(result.catalog);
                         if(result.ok&&entry.kind==xs::EntryKind::Asset){if(result.catalog.title.empty())result.catalog.title=entry.title;decorate(result.catalog,entry.program_type=="0");}},"Cargando "+entry.title+"...");status=result.status;
                     if(result.catalog.title.empty())result.catalog.title=entry.title;
                     xs::trace(result.ok?"catalog:browse_loaded":"catalog:browse_failed");
@@ -497,6 +593,7 @@ int main(int argc,char** argv){
             status=file.is_open()?"Lista local recargada.":"No se pudo abrir catalog.m3u.";redraw=true;}
         SDL_Delay(10);
     }
+    {std::lock_guard<std::mutex> lock(preview_mutex);preview_stop=true;preview_jobs.clear();}preview_wake.notify_all();preview_worker.join();
     xs::trace("main:close_view");view.close();
 #ifdef __SWITCH__
     if(romfs)romfsExit();
