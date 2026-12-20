@@ -153,8 +153,9 @@ int main(int argc,char** argv){
         for(int pass=0;pass<2;++pass)for(const auto& e:pass==0?new_movies:new_series){
             if(featured.size()>=(pass==0?4u:6u))break;if(e.artwork.empty())continue;
             xs::Entry f=e;xs::TmdbInfo info;
+            if(!e.wide.empty()){f.artwork=e.wide;f.artwork_cache=xs::artwork_key(f.artwork);} // the service's own landscape picture
             if(xs::tmdb_lookup(e.title,e.program_type=="0",info)){
-                if(!info.backdrop.empty()){f.artwork=info.backdrop;f.artwork_cache=xs::artwork_key(f.artwork);}
+                if(!info.backdrop.empty()&&e.wide.empty()){f.artwork=info.backdrop;f.artwork_cache=xs::artwork_key(f.artwork);}
                 if(f.description.empty())f.description=info.overview;
                 char rating[16];std::snprintf(rating,sizeof rating,"%.1f",info.rating);for(char& ch:rating)if(ch=='.')ch=',';
                 f.badge=info.year+(info.rating>0?std::string(info.year.empty()?"":"  ·  ")+"TMDB "+rating:"");}
@@ -205,7 +206,7 @@ int main(int argc,char** argv){
     auto decorate=[&](xs::Catalog& c,bool series){xs::TmdbInfo info;
         std::string base;season_of(c.title,base);
         if(base.empty()||!xs::tmdb_lookup(base,series,info))return;
-        if(!info.backdrop.empty()){c.backdrop=info.backdrop;c.backdrop_cache=xs::artwork_key(c.backdrop);}
+        if(!info.backdrop.empty()&&c.backdrop.empty()){c.backdrop=info.backdrop;c.backdrop_cache=xs::artwork_key(c.backdrop);}
         if(c.artwork.empty()&&!info.poster.empty()){c.artwork=info.poster;c.artwork_cache=xs::artwork_key(c.artwork);}
         c.year=info.year;if(c.description.empty())c.description=info.overview;
         if(info.rating>0){char r[16];std::snprintf(r,sizeof r,"%.1f",info.rating);for(char& ch:r)if(ch=='.')ch=',';c.rating=r;}};

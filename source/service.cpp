@@ -455,6 +455,7 @@ static int number(const Json& j,const char* k){const auto i=j.find(k);if(i==j.en
 static void artwork(const Json& item,Entry& e){
     std::vector<std::string> portrait,other;
     auto add=[&](const std::string& u,int w,int h){if(!valid_source(u)||(u.rfind("http://",0)!=0&&u.rfind("https://",0)!=0))return;
+        if(w>h&&h>0&&e.wide.empty())e.wide=u; // "poster" / "stage" are 1920*1080
         for(const auto& x:portrait)if(x==u)return;for(const auto& x:other)if(x==u)return;(w>0&&h>w?portrait:other).push_back(u);};
     const auto list=item.find("posterList");
     if(list!=item.end()&&list->is_array()){
@@ -691,7 +692,7 @@ BrowseResult service_browse(const std::shared_ptr<ServiceSession>& s,const Entry
         out.catalog.entries.push_back(std::move(video));if(out.catalog.entries.size()>=10000)break;
     }
     out.catalog.title=title(*asset);out.catalog.description=clean_description(text(*asset,"description",text(*asset,"descriptionCompt")));
-    Entry cover;artwork(*asset,cover);out.catalog.artwork=cover.artwork.empty()?e.artwork:cover.artwork;out.catalog.artwork_cache=cover.artwork_cache.empty()?e.artwork_cache:cover.artwork_cache;
+    Entry cover;artwork(*asset,cover);if(!cover.wide.empty()){out.catalog.backdrop=cover.wide;out.catalog.backdrop_cache=artwork_key(cover.wide);}out.catalog.artwork=cover.artwork.empty()?e.artwork:cover.artwork;out.catalog.artwork_cache=cover.artwork_cache.empty()?e.artwork_cache:cover.artwork_cache;
     out.ok=true;out.status=e.program_type=="0"?"Episodios. A: solicitar reproduccion; B: volver.":"Pelicula. A: solicitar reproduccion; B: volver.";
     return out;
 }
