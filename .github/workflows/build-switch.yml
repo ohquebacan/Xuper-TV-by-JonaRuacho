@@ -12,8 +12,14 @@ jobs:
       - name: Instalar dependencias de Switch
         shell: bash
         run: |
-          dkp-pacman -Sy --noconfirm
-          dkp-pacman -S --noconfirm --needed switch-sdl2 switch-sdl2_ttf switch-curl switch-mbedtls switch-libpng switch-libjpeg-turbo switch-libwebp
+          # pkg.devkitpro.org a veces responde 403 (Cloudflare). La imagen ya trae
+          # las portlibs de Switch: si no se puede sincronizar, se usan las suyas.
+          if dkp-pacman -Sy --noconfirm; then
+            dkp-pacman -S --noconfirm --needed switch-sdl2 switch-sdl2_ttf switch-curl switch-mbedtls switch-libpng switch-libjpeg-turbo switch-libwebp
+          else
+            echo "::warning::pkg.devkitpro.org no responde; se usan las bibliotecas de la imagen"
+            dkp-pacman -Q switch-sdl2 switch-sdl2_ttf switch-curl switch-mbedtls switch-libpng switch-libjpeg-turbo switch-libwebp
+          fi
           curl -fL https://github.com/xfangfang/wiliwili/releases/download/v0.1.0/switch-ffmpeg-7.1-1-any.pkg.tar.zst -o /tmp/switch-ffmpeg.pkg.tar.zst
           curl -fL https://github.com/xfangfang/wiliwili/releases/download/v0.1.0/switch-libmpv-0.36.0-3-any.pkg.tar.zst -o /tmp/switch-libmpv.pkg.tar.zst
           echo '993e8ce950cf43040f1c213daf66c6dd4cd7e89d731ea6239856a76b40d65fa6  /tmp/switch-ffmpeg.pkg.tar.zst' | sha256sum -c -
