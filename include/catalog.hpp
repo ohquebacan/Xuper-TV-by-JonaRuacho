@@ -22,7 +22,8 @@ struct Entry {
     std::string group{};           // home screen row this entry belongs to (UI only)
     double progress=-1;            // 0..1 watched, -1 unknown (UI only)
 };
-struct Catalog { std::vector<Entry> entries; std::vector<std::string> warnings; std::string title{},description{},artwork{},artwork_cache{}; };
+struct Catalog { std::vector<Entry> entries; std::vector<std::string> warnings; std::string title{},description{},artwork{},artwork_cache{};
+    std::string backdrop{},backdrop_cache{},year{},rating{}; }; // last four: detail screen only (TMDB), never persisted
 std::string artwork_key(const std::string& url);
 std::string search_key(const std::string& text);
 // Only explicit HTTP(S) sources or absolute SD card paths are accepted.

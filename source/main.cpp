@@ -150,6 +150,17 @@ int main(int argc,char** argv){
             featured.push_back(std::move(f));}
     };
     int hero_index=0;
+    // Series / movie page: TMDB backdrop, year and rating when the build has a key (runs in the loader thread).
+    auto decorate=[](xs::Catalog& c,bool series){xs::TmdbInfo info;
+        if(c.title.empty()||!xs::tmdb_lookup(c.title,series,info))return;
+        if(!info.backdrop.empty()){c.backdrop=info.backdrop;c.backdrop_cache=xs::artwork_key(c.backdrop);}
+        if(c.artwork.empty()&&!info.poster.empty()){c.artwork=info.poster;c.artwork_cache=xs::artwork_key(c.artwork);}
+        c.year=info.year;if(c.description.empty())c.description=info.overview;
+        if(info.rating>0){char r[16];std::snprintf(r,sizeof r,"%.1f",info.rating);for(char& ch:r)if(ch=='.')ch=',';c.rating=r;}};
+    // Where a series page starts: the episode in progress, else the one after the last watched.
+    auto resume_index=[](const xs::Catalog& c)->size_t{size_t after=0;
+        for(size_t i=0;i<c.entries.size();++i){const double p=c.entries[i].progress;if(p>0&&p<0.97)return i;if(p>=0.97)after=std::min(i+1,c.entries.size()-1);}
+        return after;};
     // Inicio: featured banner, then Continua viendo, En vivo ahora, new movies and series, Mi lista
     // and the Temas / Apoyar / Acerca de tiles. TV en vivo, Peliculas and Series are tabs above.
     auto home=[&]{xs::Catalog c;c.title="Inicio";auto recent=recents().entries;size_t from=0;
@@ -379,7 +390,7 @@ int main(int argc,char** argv){
                     xs::Entry series;series.kind=xs::EntryKind::Asset;series.content_id=entry.series_id;series.program_type="0";
                     series.column_id=entry.column_id;series.title=entry.show.empty()?"Serie":entry.show;series.artwork_cache=entry.artwork_cache;
                     xs::BrowseResult result;xs::trace("recent:open_series");
-                    load([&]{result=xs::service_browse(session,series);},"Abriendo "+series.title+"...");status=result.status;
+                    load([&]{result=xs::service_browse(session,series);if(result.ok){if(result.catalog.title.empty())result.catalog.title=series.title;decorate(result.catalog,true);}},"Abriendo "+series.title+"...");status=result.status;
                     if(result.ok&&!result.catalog.entries.empty()){
                         history.emplace_back(std::move(catalog),selected);catalog=std::move(result.catalog);
                         if(catalog.title.empty())catalog.title=series.title;
@@ -398,11 +409,13 @@ int main(int argc,char** argv){
                    entry.kind==xs::EntryKind::VodPage||entry.kind==xs::EntryKind::SearchPage){
                     status="Cargando contenido...";view.draw(catalog,selected,status,full_memory);
                     xs::trace("catalog:browse_begin");
-                    xs::BrowseResult result;load([&]{result=entry.kind==xs::EntryKind::Category?xs::service_channels(session,entry.column_id):xs::service_browse(session,entry);},"Cargando "+entry.title+"...");status=result.status;
+                    xs::BrowseResult result;load([&]{result=entry.kind==xs::EntryKind::Category?xs::service_channels(session,entry.column_id):xs::service_browse(session,entry);
+                        if(result.ok&&entry.kind==xs::EntryKind::Asset){if(result.catalog.title.empty())result.catalog.title=entry.title;decorate(result.catalog,entry.program_type=="0");}},"Cargando "+entry.title+"...");status=result.status;
                     if(result.catalog.title.empty())result.catalog.title=entry.title;
                     xs::trace(result.ok?"catalog:browse_loaded":"catalog:browse_failed");
                     if(result.ok)add_logos(result.catalog.entries);
                     if(result.ok){const bool from_home=catalog.title=="Inicio";history.emplace_back(std::move(catalog),selected);catalog=std::move(result.catalog);selected=0;mark_progress(catalog);
+                        if(entry.kind==xs::EntryKind::Asset)selected=resume_index(catalog);
                         if(from_home&&entry.kind==xs::EntryKind::Section)view.active_nav=entry.program_type=="1"?2:3;}
                 }else if(!full_memory)status="Abre hbmenu manteniendo R sobre un juego para probar el video.";
                 else{
@@ -413,7 +426,7 @@ int main(int argc,char** argv){
                     bool continue_playback=true;
                     while(continue_playback){continue_playback=false;const auto current=catalog.entries[selected];
                         std::string source=current.source;std::vector<std::pair<std::string,std::string>> headers;
-                        xs::PlaybackOptions options;options.font=view.font;options.accent=view.c_accent;options.strong=view.c_strong;options.panel=view.c_panel;options.picked=view.c_picked;options.line=view.c_line;const std::string show=!current.show.empty()?current.show:(current.kind==xs::EntryKind::Episode&&catalog.title!="Recientes"&&catalog.title!="Favoritos"&&catalog.title!="Inicio"&&catalog.title!="Mi lista")?catalog.title:"";
+                        xs::PlaybackOptions options;options.font=view.font;options.heading=view.font_heading();options.small=view.font_small();options.tiny=view.font_tiny();options.accent=view.c_accent;options.strong=view.c_strong;options.panel=view.c_panel;options.picked=view.c_picked;options.line=view.c_line;const std::string show=!current.show.empty()?current.show:(current.kind==xs::EntryKind::Episode&&catalog.title!="Recientes"&&catalog.title!="Favoritos"&&catalog.title!="Inicio"&&catalog.title!="Mi lista")?catalog.title:"";
                         options.title=show.empty()||current.title.rfind("Reproducir: ",0)==0?current.title:show+" | "+current.title;
                         options.variant=variant;options.start=start>0?start:current.kind==xs::EntryKind::Episode?playback_history.position(current.content_id):0;options.speed=speed;options.volume=volume;options.auto_next=auto_next;options.paused=keep_paused;
                         options.preferred_subtitle=subtitle_language;options.auto_reloads=auto_reloads;options.last_auto_reload=last_auto_reload;

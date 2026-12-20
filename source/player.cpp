@@ -9,6 +9,9 @@
 #include <fstream>
 #include <algorithm>
 #include <cmath>
+#include <ctime>
+#include <cctype>
+#include <cstdint>
 #include <cstdio>
 #include <unordered_map>
 #ifdef __SWITCH__
@@ -168,7 +171,7 @@ std::string play(const std::string& source,SDL_Renderer* renderer,const std::vec
     auto toggle_pause=[&]{int value=!flag("pause");
         if(mpv_set_property(mpv,"pause",MPV_FORMAT_FLAG,&value)<0)notice="No se pudo pausar.";
         show();};
-    struct Track {int64_t id;std::string type,label;bool selected;};
+    struct Track {int64_t id;std::string type,label;bool selected;std::string lang{};};
     auto tracks=[&]{std::vector<Track> rows;mpv_node node{};
         if(mpv_get_property(mpv,"track-list",MPV_FORMAT_NODE,&node)>=0){
             if(node.format==MPV_FORMAT_NODE_ARRAY)for(int i=0;i<node.u.list->num;++i){const auto& n=node.u.list->values[i];
@@ -183,7 +186,7 @@ std::string play(const std::string& source,SDL_Renderer* renderer,const std::vec
         if(key=="title")title=value;
         if(key=="codec")codec=value;}
                 }
-                t.label=(lang.empty()?"Pista "+std::to_string(t.id):lang)+(title.empty()?"":" - "+title)+(codec.empty()?"":" ["+codec+"]");
+                t.lang=lang;t.label=(lang.empty()?"Pista "+std::to_string(t.id):lang)+(title.empty()?"":" - "+title)+(codec.empty()?"":" ["+codec+"]");
                 if(t.label.size()>120)t.label.resize(120);
                 rows.push_back(std::move(t));
             }
@@ -203,12 +206,12 @@ std::string play(const std::string& source,SDL_Renderer* renderer,const std::vec
     auto cycle_aspect=[&]{aspect=(aspect+1)%4;set_number("video-aspect-override",aspect==1?16.0/9:aspect==2?4.0/3:-1);
         set_number("panscan",aspect==3?1:0);notice="Pantalla: "+ratios[aspect];show();};
     auto request_item=[&](int index){if(index>=0&&static_cast<size_t>(index)<options.items.size()){result.next_item=index;running=false;}};
-    auto draw_text=[&](int x,int y,const std::string& message,SDL_Color color,int width=1150){if(!options.font||message.empty())return;
-        std::string key=message;key.push_back('\x1f');key+=std::to_string(color.r)+","+std::to_string(color.g)+","+std::to_string(color.b)+","+std::to_string(width);
+    auto draw_text=[&](int x,int y,const std::string& message,SDL_Color color,int width=1150,TTF_Font* type=nullptr){if(!type)type=options.font;if(!type||message.empty())return;
+        std::string key=message;key.push_back('\x1f');key+=std::to_string(color.r)+","+std::to_string(color.g)+","+std::to_string(color.b)+","+std::to_string(width)+","+std::to_string(reinterpret_cast<uintptr_t>(type));
         auto found=text_cache.find(key);
         if(found==text_cache.end()){
-            if(text_cache.size()>=96)clear_text_cache();
-            SDL_Surface* surface=TTF_RenderUTF8_Blended_Wrapped(options.font,message.c_str(),color,width);
+            if(text_cache.size()>=160)clear_text_cache();
+            SDL_Surface* surface=TTF_RenderUTF8_Blended_Wrapped(type,message.c_str(),color,width);
             if(!surface)return;
             SDL_Texture* label=SDL_CreateTextureFromSurface(renderer,surface);const CachedText cached{label,surface->w,surface->h};SDL_FreeSurface(surface);
             if(!label)return;
@@ -246,22 +249,118 @@ std::string play(const std::string& source,SDL_Renderer* renderer,const std::vec
         external_index=static_cast<int64_t>(index);mpv_get_property(mpv,"sid",MPV_FORMAT_INT64,&external_id);
         mpv_set_property(mpv,"sub-visibility",MPV_FORMAT_FLAG,&on);
         trace("sub:loaded");notice="Subtitulo cargado: "+name;result.subtitle_language=name;return true;};
-    auto clock=[](double value){int n=std::max(0,static_cast<int>(value));char b[32];std::snprintf(b,sizeof(b),"%02d:%02d:%02d",n/3600,n/60%60,n%60);return std::string(b);};
-    struct Row {std::string label;int action;int64_t value=0;};
+    // Options panel rows: grouped on the first page, with the current value on the right.
+    struct Row {std::string label;int action;int64_t value=0;std::string right{},group{};bool on=false;};
+    auto number=[](double v,int decimals){char b[24];std::snprintf(b,sizeof b,"%.*f",decimals,v);std::string out=b;for(char& c:out)if(c=='.')c=',';return out;};
+    auto current_track=[&](const std::string& type)->std::string{
+        if(type=="sub"&&!flag("sub-visibility"))return "Desactivados";
+        for(const auto& t:tracks())if(t.type==type&&t.selected)return t.lang.empty()?t.label:t.lang;
+        if(type=="sub"&&external_index>=0&&static_cast<size_t>(external_index)<options.subtitles.size())return options.subtitles[static_cast<size_t>(external_index)];
+        return type=="sub"?"Desactivados":"Original";};
     auto menu_rows=[&]{std::vector<Row> rows;
-        if(page==0){rows={{flag("pause")?"Continuar":"Pausar",1},{"Audio / idioma",2},{"Subtitulos",3},{"Calidad / fuente",4},
-            {"Episodios / canales",5},{"Velocidad: "+std::to_string(property("speed")).substr(0,4)+"x",6},
-            {"Pantalla: "+ratios[aspect],7},{"Volumen: "+std::to_string(static_cast<int>(property("volume"))),8},
-            {flag("mute")?"Activar sonido":"Silenciar",9},{"Sincronia audio: "+std::to_string(property("audio-delay")).substr(0,5)+" s",10},
-            {"Sincronia subtitulos: "+std::to_string(property("sub-delay")).substr(0,5)+" s",11},
-            {"Tamano subtitulos: "+std::to_string(property("sub-scale")).substr(0,4),12},{"Brillo: "+std::to_string(static_cast<int>(property("brightness"))),13},
-            {"Retroceder 60 segundos",14},{"Adelantar 60 segundos",15},{"Reiniciar video",16},{"Informacion del video",17},{std::string("Siguiente episodio automatico: ")+(auto_next?"Si":"No"),24},{"Recargar video (si va lento)",25},{"Cerrar reproductor",18}};}
-        if(page==1||page==2){if(page==2)rows.push_back({"Desactivar subtitulos",20,-1});for(const auto& t:tracks())if(t.type==(page==1?"audio":"sub"))rows.push_back({(t.selected?"* ":"  ")+t.label,page==1?19:20,t.id});}
-        if(page==2)for(size_t i=0;i<options.subtitles.size();++i)rows.push_back({"Servicio: "+options.subtitles[i],23,static_cast<int64_t>(i)});
-        if(page==3)for(size_t i=0;i<options.variants.size();++i)rows.push_back({(static_cast<int>(i)==options.variant?"* ":"  ")+options.variants[i],21,static_cast<int64_t>(i)});
-        if(page==4)for(size_t i=0;i<options.items.size();++i)rows.push_back({(static_cast<int>(i)==options.item?"* ":"  ")+options.items[i],22,static_cast<int64_t>(i)});
+        if(page==0){
+            const std::string quality=options.variant>=0&&static_cast<size_t>(options.variant)<options.variants.size()?options.variants[static_cast<size_t>(options.variant)]:"Auto";
+            const std::string episode=options.item>=0&&static_cast<size_t>(options.item)<options.items.size()?std::to_string(options.item+1)+" de "+std::to_string(options.items.size()):"";
+            rows={{flag("pause")?"Continuar":"Pausar",1,0,"","REPRODUCCIÓN"},{"Audio",2,0,current_track("audio"),"REPRODUCCIÓN"},{"Subtítulos",3,0,current_track("sub"),"REPRODUCCIÓN"},
+                {"Calidad / fuente",4,0,quality,"REPRODUCCIÓN"},{"Episodios / canales",5,0,episode,"REPRODUCCIÓN"},
+                {"Velocidad",6,0,number(property("speed"),2)+"x","IMAGEN Y SONIDO"},{"Pantalla",7,0,ratios[aspect],"IMAGEN Y SONIDO"},
+                {"Volumen",8,0,std::to_string(static_cast<int>(property("volume"))),"IMAGEN Y SONIDO"},{flag("mute")?"Activar sonido":"Silenciar",9,0,"","IMAGEN Y SONIDO"},
+                {"Brillo",13,0,std::to_string(static_cast<int>(property("brightness"))),"IMAGEN Y SONIDO"},
+                {"Sincronía de audio",10,0,number(property("audio-delay"),1)+" s","SINCRONÍA"},{"Sincronía de subtítulos",11,0,number(property("sub-delay"),2)+" s","SINCRONÍA"},
+                {"Tamaño de subtítulos",12,0,number(property("sub-scale"),1),"SINCRONÍA"},
+                {"Retroceder 60 segundos",14,0,"","MÁS"},{"Adelantar 60 segundos",15,0,"","MÁS"},{"Reiniciar video",16,0,"","MÁS"},{"Información del video",17,0,"","MÁS"},
+                {"Siguiente episodio automático",24,0,auto_next?"Sí":"No","MÁS"},{"Recargar video (si va lento)",25,0,"","MÁS"},{"Cerrar reproductor",18,0,"","MÁS"}};}
+        if(page==1||page==2){if(page==2)rows.push_back({"Desactivados",20,-1,"","",!flag("sub-visibility")});
+            for(const auto& t:tracks())if(t.type==(page==1?"audio":"sub"))rows.push_back({t.label,page==1?19:20,t.id,"","PISTAS DEL VIDEO",t.selected&&(page==1||flag("sub-visibility"))});}
+        if(page==2)for(size_t i=0;i<options.subtitles.size();++i)rows.push_back({options.subtitles[i],23,static_cast<int64_t>(i),"","DEL SERVICIO",external_index==static_cast<int64_t>(i)&&flag("sub-visibility")});
+        if(page==3)for(size_t i=0;i<options.variants.size();++i)rows.push_back({options.variants[i],21,static_cast<int64_t>(i),"","",static_cast<int>(i)==options.variant});
+        if(page==4)for(size_t i=0;i<options.items.size();++i)rows.push_back({options.items[i],22,static_cast<int64_t>(i),"","",static_cast<int>(i)==options.item});
         if(rows.empty())rows.push_back({"No hay opciones disponibles para este video",0});
         return rows;};
+    // ---- Overlay drawing (title on top, progress and controls below, options panel on the right) ----
+    TTF_Font* f_head=options.heading?options.heading:options.font;TTF_Font* f_small=options.small?options.small:options.font;TTF_Font* f_tiny=options.tiny?options.tiny:f_small;
+    auto text_w=[&](const std::string& m,TTF_Font* type){int w=0,h=0;if(type&&!m.empty())TTF_SizeUTF8(type,m.c_str(),&w,&h);return w;};
+    auto paint=[&](SDL_Color c){SDL_SetRenderDrawColor(renderer,c.r,c.g,c.b,c.a);};
+    auto round_rect=[&](SDL_Rect r,int radius,SDL_Color c){radius=std::min({radius,r.w/2,r.h/2});paint(c);
+        for(int y=0;y<r.h;++y){double dy=y<radius?radius-y-0.5:y>=r.h-radius?y-(r.h-radius)+0.5:0;
+            const int inset=dy>0?radius-static_cast<int>(std::sqrt(std::max(0.0,radius*radius-dy*dy))):0;
+            SDL_RenderDrawLine(renderer,r.x+inset,r.y+y,r.x+r.w-1-inset,r.y+y);}};
+    auto circle=[&](int cx,int cy,int r,SDL_Color c){round_rect({cx-r,cy-r,2*r,2*r},r,c);};
+    auto fade=[&](int top,int height,bool down,Uint8 strength){for(int y=0;y<height;++y){const int a=down?y*strength/height:(height-y)*strength/height;
+        SDL_SetRenderDrawColor(renderer,0,0,0,static_cast<Uint8>(a));SDL_RenderDrawLine(renderer,0,top+y,1279,top+y);}};
+    auto hhmm=[](double v){int n=std::max(0,static_cast<int>(v));char b[24];
+        if(n>=3600)std::snprintf(b,sizeof b,"%d:%02d:%02d",n/3600,n/60%60,n%60);else std::snprintf(b,sizeof b,"%d:%02d",n/60,n%60);return std::string(b);};
+    std::string status_chip,shown_notice;Uint32 status_at=0,notice_at=0;
+    auto draw_overlay=[&](bool full){
+        SDL_SetRenderDrawBlendMode(renderer,SDL_BLENDMODE_BLEND);
+        const SDL_Color white{242,242,242,255},soft{205,208,212,255},muted{150,154,160,255},accent=options.accent,strong=options.strong;
+        const SDL_Color glass{options.panel.r,options.panel.g,options.panel.b,236};
+        const Uint32 tick=SDL_GetTicks();
+        if(full){
+            fade(0,150,false,200);fade(500,220,true,225);
+            // Title: show name small, episode or channel big.
+            const auto bar=options.title.find(" | ");
+            if(bar!=std::string::npos){draw_text(48,30,options.title.substr(0,bar),soft,760,f_small);draw_text(48,54,options.title.substr(bar+3),white,760,f_head);}
+            else draw_text(48,40,options.title.empty()?"Reproductor":options.title,white,760,f_head);
+            {const std::time_t t=std::time(nullptr);char b[16];std::strftime(b,sizeof b,"%H:%M",std::localtime(&t));draw_text(1232-text_w(b,f_head),40,b,white,200,f_head);}
+            // Progress line with a knob, elapsed time on the left, remaining on the right.
+            const double pos=property("time-pos"),duration=property("duration");const bool vod=duration>0;const SDL_Rect track{48,590,1184,6};
+            if(vod){const double f=std::clamp(pos/duration,0.0,1.0);
+                round_rect(track,3,{255,255,255,60});const double cached=property("demuxer-cache-time");
+                if(cached>pos)round_rect({track.x,track.y,static_cast<int>(track.w*std::clamp(cached/duration,0.0,1.0)),6},3,{255,255,255,90});
+                round_rect({track.x,track.y,std::max(6,static_cast<int>(track.w*f)),6},3,strong);
+                circle(track.x+static_cast<int>(track.w*f),track.y+3,9,white);
+                draw_text(48,606,hhmm(pos),soft,200,f_small);const std::string left="-"+hhmm(duration-pos);draw_text(1232-text_w(left,f_small),606,left,soft,200,f_small);}
+            else{round_rect(track,3,strong);circle(54,618,5,{240,54,76,255});draw_text(66,606,"EN VIVO",white,200,f_small);}
+            // Controls: -10, play/pause, +10 (live channels only get play/pause).
+            const int cy=660,px=vod?140:76;
+            if(vod){circle(76,cy,24,{255,255,255,40});draw_text(76-text_w("-10",f_tiny)/2,cy-TTF_FontHeight(f_tiny)/2,"-10",white,60,f_tiny);
+                circle(204,cy,24,{255,255,255,40});draw_text(204-text_w("+10",f_tiny)/2,cy-TTF_FontHeight(f_tiny)/2,"+10",white,60,f_tiny);}
+            circle(px,cy,30,white);paint({20,20,20,255});
+            if(flag("pause")){for(int col=0;col<16;++col){const int half=(16-col)*10/16;SDL_RenderDrawLine(renderer,px-5+col,cy-half,px-5+col,cy+half);}}
+            else{SDL_Rect l{px-9,cy-10,6,20},r{px+3,cy-10,6,20};SDL_RenderFillRect(renderer,&l);SDL_RenderFillRect(renderer,&r);}
+            // Audio · subtitles · resolution chip (refreshed once a second).
+            if(status_chip.empty()||tick-status_at>1000){status_at=tick;const int h=static_cast<int>(property("height"));
+                status_chip="Audio "+current_track("audio")+"  ·  Sub "+current_track("sub")+(h>0?"  ·  "+std::to_string(h)+"p":"");}
+            {const int w=text_w(status_chip,f_small)+28,x=vod?248:124;round_rect({x,cy-18,w,36},8,{255,255,255,34});draw_text(x+14,cy-TTF_FontHeight(f_small)/2,status_chip,white,600,f_small);}
+            // Next episode card.
+            if(options.item>=0&&static_cast<size_t>(options.item)+1<options.items.size()){const std::string next=options.items[static_cast<size_t>(options.item)+1];
+                const int w=std::min(380,std::max(220,text_w(next,f_small)+78)),x=1232-w;round_rect({x,cy-30,w,60},12,glass);
+                draw_text(x+18,cy-25,"Siguiente  ·  R",muted,w-50,f_tiny);draw_text(x+18,cy-4,next,white,w-58,f_small);
+                paint(white);for(int k=0;k<7;++k){SDL_RenderDrawLine(renderer,x+w-30+k,cy-7+k,x+w-30+k,cy-7+k);SDL_RenderDrawLine(renderer,x+w-30+k,cy+7-k,x+w-30+k,cy+7-k);}}
+            if(!menu)draw_text(48,697,"A pausa  ·  X opciones  ·  Izq / Der 10 s  ·  ZL / ZR 60 s  ·  L / R episodio  ·  Y audio  ·  B salir",muted,1100,f_tiny);
+        }
+        if(menu){
+            const SDL_Rect panel{820,28,428,548};round_rect(panel,16,glass);
+            static const char* titles[]={"Opciones","Audio","Subtítulos","Calidad / fuente","Episodios / canales"};
+            draw_text(panel.x+24,panel.y+20,titles[std::clamp(page,0,4)],white,300,f_head);
+            const char* close_hint=page?"B para volver":"B para cerrar";draw_text(panel.x+panel.w-24-text_w(close_hint,f_tiny),panel.y+30,close_hint,muted,200,f_tiny);
+            auto rows=menu_rows();
+            // Lay the rows out with a small heading above each group, then scroll so the selection shows.
+            std::vector<int> ys;int y=0;std::string group="\x01";
+            for(const auto& r:rows){if(r.group!=group){group=r.group;if(!group.empty())y+=(y?10:0)+24;}ys.push_back(y);y+=42;}
+            const SDL_Rect list{panel.x+12,panel.y+70,panel.w-24,panel.h-84};
+            const int sel=std::clamp(selection,0,static_cast<int>(rows.size())-1);
+            const int offset=std::max(0,std::min(ys[sel]+42-list.h+(sel+1<static_cast<int>(rows.size())?24:0),y-list.h));
+            SDL_RenderSetClipRect(renderer,&list);group="\x01";
+            for(size_t i=0;i<rows.size();++i){const auto& r=rows[i];const int ry=list.y+ys[i]-offset;
+                if(r.group!=group){group=r.group;if(!group.empty())draw_text(list.x+12,ry-22,group,accent,300,f_tiny);}
+                if(ry+42<list.y||ry>list.y+list.h)continue;
+                const SDL_Rect row{list.x,ry,list.w,38};const bool chosen=static_cast<int>(i)==sel;
+                if(chosen){round_rect(row,10,accent);round_rect({row.x+2,row.y+2,row.w-4,row.h-4},8,options.picked);}
+                const int ty=ry+(38-TTF_FontHeight(f_small))/2;const int right_w=r.right.empty()?0:std::min(170,text_w(r.right,f_small));
+                draw_text(row.x+14,ty,r.label,chosen||r.on?white:soft,row.w-40-right_w-(r.on?24:0),f_small);
+                if(!r.right.empty())draw_text(row.x+row.w-14-right_w,ty,r.right,chosen?accent:muted,170,f_small);
+                if(r.on){paint(accent);const int cx=row.x+row.w-28,cyy=ry+19;
+                    for(int k=0;k<2;++k){SDL_RenderDrawLine(renderer,cx-6,cyy+k,cx-2,cyy+4+k);SDL_RenderDrawLine(renderer,cx-2,cyy+4+k,cx+6,cyy-5+k);}}
+            }
+            SDL_RenderSetClipRect(renderer,nullptr);
+        }
+        if(notice!=shown_notice){shown_notice=notice;notice_at=tick;}
+        if(!notice.empty()&&(menu||tick-notice_at<4000)){const int w=std::min(900,text_w(notice,f_small)+40),x=(1280-w)/2,ny=menu?592:110;
+            round_rect({x,ny,w,40},20,glass);draw_text(x+20,ny+(40-TTF_FontHeight(f_small))/2,notice,white,w-40,f_small);}
+        SDL_SetRenderDrawBlendMode(renderer,SDL_BLENDMODE_NONE);
+    };
     while(running){
 #ifdef __SWITCH__
         if(!appletMainLoop())break;
@@ -393,26 +492,9 @@ std::string play(const std::string& source,SDL_Renderer* renderer,const std::vec
         }
         const Uint32 now=SDL_GetTicks();paused=flag("pause");
         if(fresh||now-last_draw>=100){last_draw=now;SDL_SetRenderDrawColor(renderer,0,0,0,255);SDL_RenderClear(renderer);SDL_RenderCopy(renderer,texture,nullptr,nullptr);
-            if(options.font&&(menu||paused||now<visible_until)){
-                SDL_SetRenderDrawBlendMode(renderer,SDL_BLENDMODE_BLEND);SDL_SetRenderDrawColor(renderer,options.panel.r,options.panel.g,options.panel.b,230);
-                SDL_Rect panel{20,menu?35:526,1240,menu?650:175};SDL_RenderFillRect(renderer,&panel);
-                const SDL_Color white{242,242,242,255},cyan=options.accent,muted{160,160,160,255};
-                if(menu){draw_text(48,48,options.title.empty()?"Reproductor":options.title,white);
-                    draw_text(48,84,page==0?"A: elegir | izq/der: ajustar | B: volver":"A: seleccionar | B: ajustes",muted);
-                    auto rows=menu_rows();const int start=selection/10*10;
-                    for(int i=start;i<static_cast<int>(rows.size())&&i<start+10;++i){const int y=130+(i-start)*41;
-                        if(i==selection){SDL_SetRenderDrawColor(renderer,options.picked.r,options.picked.g,options.picked.b,255);SDL_Rect highlight{35,y-2,1207,39};SDL_RenderFillRect(renderer,&highlight);}
-                        draw_text(50,y,(i==selection?"> ":"  ")+rows[i].label,i==selection?cyan:white,1150);}
-                    draw_text(48,650,"Opciones "+std::to_string(start+1)+"-"+std::to_string(std::min(start+10,static_cast<int>(rows.size())))+" / "+std::to_string(rows.size())+"  |  Arriba/abajo: navegar",muted);
-                    draw_text(48,560,notice.empty()?"L/R: anterior/siguiente | Y: cambiar audio":notice,cyan,1150);
-                }else{draw_text(44,539,(paused?"PAUSA  ":"")+options.title,white);draw_text(44,578,"A: pausa | X/+: opciones | Y: audio | izq/der: 10 s | ZL/ZR: 60 s | B: salir",muted);}
-                const double pos=property("time-pos"),duration=property("duration");
-                draw_text(48,menu?606:618,clock(pos)+(duration>0?" / "+clock(duration):" / EN VIVO"),white);
-                SDL_SetRenderDrawColor(renderer,options.line.r,options.line.g,options.line.b,255);SDL_Rect bar{330,menu?619:631,870,8};SDL_RenderFillRect(renderer,&bar);
-                if(duration>0){bar.w=static_cast<int>(870*std::clamp(pos/duration,0.0,1.0));SDL_SetRenderDrawColor(renderer,options.strong.r,options.strong.g,options.strong.b,255);SDL_RenderFillRect(renderer,&bar);}
-                if(!menu&&!notice.empty())draw_text(44,660,notice,cyan);
-                SDL_SetRenderDrawBlendMode(renderer,SDL_BLENDMODE_NONE);
-            }SDL_RenderPresent(renderer);
+            if(notice!=shown_notice){shown_notice=notice;notice_at=now;}
+            if(options.font&&(menu||paused||now<visible_until||(!notice.empty()&&now-notice_at<4000)))draw_overlay(menu||paused||now<visible_until);
+            SDL_RenderPresent(renderer);
         }else SDL_Delay(5);
     }
     result.auto_next=auto_next;
