@@ -214,6 +214,27 @@ int main(int argc,char** argv){
         HidNpadButton_Left|HidNpadButton_StickLLeft|HidNpadButton_Right|HidNpadButton_StickLRight;
     u64 hold_dir=0;Uint32 hold_start=0,last_repeat=0;
 #endif
+    // Long lists: when the selection gets near the end of a movie / series / search list, the next
+    // page from the service is loaded and appended (instead of a "Mas titulos" card that replaces the list).
+    std::string extend_failed; // "<title>|<size>" of a list whose next page failed, so it is not retried in a loop
+    auto extend=[&](bool forced)->bool{
+        if(catalog.entries.empty()||!session)return false;
+        const xs::Entry tail=catalog.entries.back();
+        if(tail.kind!=xs::EntryKind::VodPage&&tail.kind!=xs::EntryKind::SearchPage)return false;
+        const size_t near=static_cast<size_t>(std::max(1,view.page_size(catalog)));
+        if(!forced&&selected+near<catalog.entries.size()-1)return false;
+        const std::string mark=catalog.title+"|"+std::to_string(catalog.entries.size());
+        if(!forced&&mark==extend_failed)return false;
+        xs::BrowseResult more;load([&]{more=xs::service_browse(session,tail);},"Cargando más títulos...");
+        if(!more.ok){extend_failed=mark;status=more.status;return false;}
+        catalog.entries.pop_back();
+        std::vector<std::string> seen;seen.reserve(catalog.entries.size());for(const auto& e:catalog.entries)seen.push_back(e.content_id);
+        for(auto& e:more.catalog.entries){
+            if(e.kind!=xs::EntryKind::VodPage&&e.kind!=xs::EntryKind::SearchPage&&!e.content_id.empty()&&std::find(seen.begin(),seen.end(),e.content_id)!=seen.end())continue;
+            catalog.entries.push_back(std::move(e));}
+        selected=std::min(selected,catalog.entries.size()-1);mark_progress(catalog);
+        status=std::to_string(catalog.entries.size()-(catalog.entries.back().kind==xs::EntryKind::VodPage||catalog.entries.back().kind==xs::EntryKind::SearchPage?1:0))+" títulos cargados.";
+        return true;};
     while(running){
 #ifdef __SWITCH__
         if(!appletMainLoop())break;
@@ -370,6 +391,10 @@ int main(int argc,char** argv){
             if(up)step(0,-1);if(down)step(0,1);if(left)step(-1,0);if(right)step(1,0);
             if(next){if(rows)step(0,1);else selected=std::min(selected+page,catalog.entries.size()-1);redraw=true;}
             if(previous){if(rows){if(view.move(catalog,selected,0,-1)>=0)step(0,-1);}else selected=selected>=page?selected-page:0;redraw=true;}
+            if(!rows&&(up||down||left||right||next||previous)&&extend(false))redraw=true;
+            // A on the last "Mas titulos" card adds the next page to this same list.
+            if(play&&view.nav_focus<0&&!rows&&(catalog.entries[selected].kind==xs::EntryKind::VodPage||catalog.entries[selected].kind==xs::EntryKind::SearchPage)){
+                extend(true);redraw=true;continue;}
             if(play&&view.nav_focus<0){
                 xs::Entry entry=catalog.entries[selected];
                 if(entry.kind==xs::EntryKind::Donation){info_page=1;redraw=true;continue;}

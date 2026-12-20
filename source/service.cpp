@@ -572,7 +572,7 @@ BrowseResult service_search(const std::shared_ptr<ServiceSession>& s,const std::
     for(const auto& group:*groups){const auto list=group.find("itemList");if(list==group.end()||!list->is_array())continue;
         received+=list->size();append_assets(*list,out.catalog,-1,text(group,"programType"));}
     if(more_pages(data,page,received)){
-        Entry next;next.title="Mas resultados >";next.kind=EntryKind::SearchPage;next.query=query;next.page=page+1;
+        Entry next;next.title="Más resultados";next.kind=EntryKind::SearchPage;next.query=query;next.page=page+1;
         out.catalog.entries.push_back(std::move(next));
     }
     out.catalog.title="Resultados de busqueda";
@@ -609,7 +609,7 @@ static BrowseResult vod_list(const std::shared_ptr<ServiceSession>& s,const Entr
     append_assets(*list,out.catalog,e.column_id,e.program_type);
     const size_t usable=out.catalog.entries.size();
     char stage[128];std::snprintf(stage,sizeof(stage),"vod:list page=%d received=%zu usable=%zu omitted=%zu",e.page,list->size(),usable,out.catalog.warnings.size());trace(stage);
-    if(usable&&more_pages(data,e.page,list->size(),24,"assetListTotalSize")){Entry next=e;next.kind=EntryKind::VodPage;next.title="Mas titulos >";next.page=e.page+1;
+    if(usable&&more_pages(data,e.page,list->size(),24,"assetListTotalSize")){Entry next=e;next.kind=EntryKind::VodPage;next.title="Más títulos";next.page=e.page+1;
         out.catalog.entries.push_back(std::move(next));}
     out.ok=true;
     if(!usable)out.status=list->empty()?"Esta categoria no devolvio titulos.":"Se recibieron "+std::to_string(list->size())+" titulos, pero faltan campos compatibles.";

@@ -537,7 +537,7 @@ void View::draw_detail(const Catalog& c,size_t selected){
 void View::draw_live(const Catalog& c,size_t selected){
     char num[16];
     text(hleft,86,c.title.empty()?"TV en vivo":c.title,white,700,large,48);
-    const size_t pages=(c.entries.size()+live_rows-1)/live_rows,start=(selected/live_rows)*live_rows;
+    const size_t pages=(c.entries.size()+live_rows-1)/live_rows,start=selected<live_rows?0:selected-live_rows+1;
     text(hleft,132,std::to_string(c.entries.size())+" canales"+(pages>1?"  ·  página "+std::to_string(selected/live_rows+1)+" de "+std::to_string(pages):""),muted,560,small,24);
     for(size_t i=start;i<c.entries.size()&&i<start+live_rows;++i){const auto& e=c.entries[i];const int y=172+static_cast<int>(i-start)*62;
         const SDL_Rect r{hleft,y,560,56};const bool chosen=i==selected&&nav_focus<0;
@@ -594,7 +594,9 @@ void View::draw_grid(const Catalog& c,size_t selected,bool full_memory){
         text(156,192,c.description.empty()?"Elige una pelicula o un episodio para comenzar.":c.description,muted,1070,small,88);top=306;
     }
     const int cols=columns(c),count=page_size(c);
-    const size_t start=(selected/count)*count;
+    // Continuous scroll: the grid moves one row at a time, keeping the selected row in view.
+    const size_t per_row=static_cast<size_t>(std::max(1,cols)),visible_rows=std::max<size_t>(1,static_cast<size_t>(count)/per_row),row=selected/per_row;
+    const size_t start=(row<visible_rows?0:row-visible_rows+1)*per_row;
     if(poster_grid(c)){ // movies and series: 7 x 2 covers, the focused one drawn last so its ring stays on top
         const int pgap=(1212-cols*grid_poster_w)/(cols-1);long focused=-1;
         auto at=[&](size_t i){const int k=static_cast<int>(i-start);return SDL_Rect{left+(k%cols)*(grid_poster_w+pgap),top+(k/cols)*(grid_poster_h+52),grid_poster_w,grid_poster_h};};
