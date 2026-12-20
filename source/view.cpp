@@ -817,7 +817,7 @@ void View::about(){
     hits.clear();background();brand(hleft,19);
     text(76,120,"Acerca de",white,720,large);
     text(76,204,std::string("XuperTV NX ")+app_version+"  |  Nintendo Switch homebrew",white,1100,font);
-    text(76,240,std::string("Mantenido por ")+support_team+".",muted,1100,font);
+    text(76,240,"Mantenido por Bacán.",muted,1100,font);
     text(76,300,"Créditos",accent,600,title);
     text(76,350,"Basado en Xuper TV, el proyecto original de Jona Ruacho, publicado con licencia MIT.\n"
         "Mejoras de reproducción y diseño de la 0.14.2 y 0.15.0: colaboradores de la comunidad.",white,1100,font,80);
