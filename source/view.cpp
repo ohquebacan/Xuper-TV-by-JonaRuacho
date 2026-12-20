@@ -52,7 +52,25 @@ bool detail_view(const Catalog& c){
 // Seasons of a grouped series page: [first, end) index ranges in order.
 std::vector<std::pair<size_t,size_t>> season_ranges(const Catalog& c){std::vector<std::pair<size_t,size_t>> out;
     for(size_t i=0;i<c.entries.size();++i){if(out.empty()||c.entries[i].season!=c.entries[out.back().first].season)out.push_back({i,i+1});else out.back().second=i+1;}
-    if(out.size()==1&&c.entries[0].season==0)out.clear();return out;}
+    // Long seasons (One Piece has 1000+ episodes in one): tabs of 100 episodes each.
+    std::vector<std::pair<size_t,size_t>> split;
+    for(const auto& r:out)for(size_t a=r.first;a<r.second;a+=100)split.push_back({a,std::min(r.second,a+100)});
+    if(split.size()==1&&c.entries[0].season==0)split.clear();return split;}
+// "Episodio 5 - El faro" -> {"5","El faro"}; anything else keeps its title.
+std::pair<std::string,std::string> episode_parts(const std::string& t){
+    if(t.rfind("Episodio ",0)==0){const auto dash=t.find(" - ");if(dash!=std::string::npos)return {t.substr(9,dash-9),t.substr(dash+3)};}
+    if(t.rfind("Reproducir: ",0)==0)return {"",t.substr(12)};
+    return {"",t};}
+// Tab label: "Temporada 2", or "1–100" / "T2 · 101–200" when a season is split in blocks.
+std::string range_label(const Catalog& c,const std::vector<std::pair<size_t,size_t>>& ranges,size_t k){
+    const auto& r=ranges[k];const int season=c.entries[r.first].season;
+    const bool split=(k>0&&c.entries[ranges[k-1].first].season==season)||(k+1<ranges.size()&&c.entries[ranges[k+1].first].season==season);
+    bool many=false;for(const auto& x:ranges)if(c.entries[x.first].season!=season){many=true;break;}
+    if(!split)return "Temporada "+std::to_string(season);
+    std::string a=episode_parts(c.entries[r.first].title).first,b=episode_parts(c.entries[r.second-1].title).first;
+    if(a.empty()||b.empty()){size_t s0=r.first;while(s0>0&&c.entries[s0-1].season==season)--s0;a=std::to_string(r.first-s0+1);b=std::to_string(r.second-s0);}
+    return (many?"T"+std::to_string(season)+" · ":std::string())+a+"–"+b;}
+size_t season_count(const Catalog& c){std::vector<int> seen;for(const auto& e:c.entries)if(e.season>0&&std::find(seen.begin(),seen.end(),e.season)==seen.end())seen.push_back(e.season);return seen.size();}
 bool live_list(const Catalog& c){return !c.entries.empty()&&c.entries[0].kind==EntryKind::Channel&&!wide(c);}
 bool category_grid(const Catalog& c){return !c.entries.empty()&&!wide(c)&&!detail(c)&&c.entries[0].kind!=EntryKind::Asset&&c.entries[0].kind!=EntryKind::Channel;}
 // Explorar: big tiles (TV en vivo, Peliculas, Series, Temas, Apoyar, Acerca de).
@@ -196,7 +214,8 @@ int View::columns(const Catalog& c)const{
     if(category_grid(c))return 4;
     return 3;
 }
-int View::page_size(const Catalog& c)const{const int col=columns(c);return detail_view(c)?6:live_list(c)?live_rows:category_grid(c)?16:col*(col==4?3:2);}
+bool View::detail_page(const Catalog& c)const{return detail_view(c);}
+int View::page_size(const Catalog& c)const{const int col=columns(c);return detail_view(c)?(c.entries.size()>100?100:6):live_list(c)?live_rows:category_grid(c)?16:col*(col==4?3:2);}
 long View::move(const Catalog& c,size_t selected,int dx,int dy)const{
     if(c.entries.empty())return dy<0?-1:0;
     if(is_home(c)){
@@ -478,11 +497,6 @@ void View::draw_card(int kind,const Entry& e,SDL_Rect r,bool chosen,size_t index
         text(r.x+16,r.y+(r.h-TTF_FontHeight(font))/2,e.title,white,r.w-32,font,TTF_FontHeight(font)+2);
     }
 }
-// "Episodio 5 - El faro" -> {"5","El faro"}; anything else keeps its title.
-static std::pair<std::string,std::string> episode_parts(const std::string& t){
-    if(t.rfind("Episodio ",0)==0){const auto dash=t.find(" - ");if(dash!=std::string::npos)return {t.substr(9,dash-9),t.substr(dash+3)};}
-    if(t.rfind("Reproducir: ",0)==0)return {"",t.substr(12)};
-    return {"",t};}
 // Series / movie page: backdrop, title, data and buttons on the left; episodes on the right.
 void View::draw_detail(const Catalog& c,size_t selected){
     const bool movie=c.entries.size()==1&&c.entries[0].series_id.empty();
@@ -498,21 +512,22 @@ void View::draw_detail(const Catalog& c,size_t selected){
     const auto ranges=season_ranges(c);size_t season_at=0;for(size_t k=0;k<ranges.size();++k)if(sel>=ranges[k].first&&sel<ranges[k].second)season_at=k;
     const size_t s0=ranges.empty()?0:ranges[season_at].first,s1=ranges.empty()?c.entries.size():ranges[season_at].second;
     size_t watched=0;for(size_t i=s0;i<s1;++i)if(c.entries[i].progress>=0.97)++watched;
-    std::string kind=movie?"PELÍCULA":"SERIE  ·  "+(ranges.size()>1?std::to_string(ranges.size())+" TEMPORADAS  ·  ":std::string())+std::to_string(c.entries.size())+(c.entries.size()==1?" EPISODIO":" EPISODIOS");
+    const size_t seasons=season_count(c);
+    std::string kind=movie?"PELÍCULA":"SERIE  ·  "+(seasons>1?std::to_string(seasons)+" TEMPORADAS  ·  ":std::string())+std::to_string(c.entries.size())+(c.entries.size()==1?" EPISODIO":" EPISODIOS");
     text(lx,y,kind,accent,lw,tiny);y+=24;
     const std::string name=c.title.empty()?episode_parts(c.entries[0].title).second:c.title;
     const int name_h=std::min(2*TTF_FontHeight(display)+4,text_height(name,display,lw));
     text(lx,y,name,white,lw,display,2*TTF_FontHeight(display)+4);y+=name_h+10;
     {int cx=lx;auto chip=[&](const std::string& label){if(label.empty())return;const int w=text_width(label,small)+20;
             round({cx,y,w,28},6,{255,255,255,26});text(cx+10,y+(28-TTF_FontHeight(small))/2,label,white,w,small);cx+=w+8;};
-        chip(c.year);chip(c.rating.empty()?"":"TMDB "+c.rating);if(ranges.size()>1)chip(std::to_string(ranges.size())+" temporadas");else if(!movie)chip(std::to_string(c.entries.size())+" episodios");chip(wish_state==1?"En Mi lista":"");
+        chip(c.year);chip(c.rating.empty()?"":"TMDB "+c.rating);if(seasons>1)chip(std::to_string(seasons)+" temporadas");else if(!movie)chip(std::to_string(c.entries.size())+" episodios");chip(wish_state==1?"En Mi lista":"");
         if(cx>lx)y+=44;}
     if(!c.description.empty()){const int most=4*TTF_FontLineSkip(small)+2;text(lx,y,c.description,mix(white,muted,0.25f),lw,small,most);y+=std::min(most,text_height(c.description,small,lw))+30;}
     else y+=8;
     // Buttons: play the selected episode (A) and Mi lista (R3).
     const Entry& cur=c.entries[sel];const auto parts=episode_parts(cur.title);
     const bool started=cur.progress>0&&cur.progress<0.97;
-    const std::string play=movie?(started?"Continuar":"Ver ahora"):std::string(started?"Continuar":"Ver")+(ranges.size()>1?" T"+std::to_string(cur.season)+(parts.first.empty()?"":" · E"+parts.first):parts.first.empty()?"":" episodio "+parts.first);
+    const std::string play=movie?(started?"Continuar":"Ver ahora"):std::string(started?"Continuar":"Ver")+(seasons>1?" T"+std::to_string(cur.season)+(parts.first.empty()?"":" · E"+parts.first):parts.first.empty()?"":" episodio "+parts.first);
     const SDL_Rect b1{lx,y,text_width(play,font)+72,52};
     if(content&&movie)glow(b1,12);
     round(b1,12,strong);{const int px=b1.x+22,cy=b1.y+26;SDL_SetRenderDrawColor(renderer,on_accent.r,on_accent.g,on_accent.b,255);
@@ -520,10 +535,18 @@ void View::draw_detail(const Catalog& c,size_t selected){
     text(b1.x+48,b1.y+(52-TTF_FontHeight(font))/2,play,on_accent,b1.w,font);hits.push_back({b1,static_cast<int>(sel)});
     if(wish_state>=0){const std::string w=wish_state==1?"En Mi lista":"+ Mi lista";const SDL_Rect b2{b1.x+b1.w+12,y,text_width(w,font)+48,52};
         round(b2,12,wish_state==1?mix(card_alt,accent,0.18f):card_alt);text(b2.x+24,b2.y+(52-TTF_FontHeight(font))/2,w,wish_state==1?accent:white,b2.w,font);hits.push_back({b2,-20});}
-    y+=52+28;
+    y+=52+18;
+    if(!movie&&c.entries.size()>24){ // long series: shortcuts to the newest episode and to a number
+        const auto newest=episode_parts(c.entries.back().title).first;
+        const std::string a="Más reciente"+(newest.empty()?std::string():" (E"+newest+")"),b="Ir al episodio";
+        int x=lx;const int gy=y;x+=glyph(x,gy,"Y")+8;text(x,gy+(22-TTF_FontHeight(small))/2,a,white,300,small);
+        hits.push_back({{lx,gy-4,x-lx+text_width(a,small),30},-21});x+=text_width(a,small)+24;
+        x+=glyph(x,gy,"X")+8;text(x,gy+(22-TTF_FontHeight(small))/2,b,white,300,small);
+        y+=40;}
+    else y+=10;
     if(movie){if(started){progress_bar({lx,y,240,5},cur.progress,strong);text(lx+256,y-9,cur.badge,muted,300,small);}}
     else if(y<600){
-        const std::string label=ranges.size()>1?"Tu progreso  ·  Temporada "+std::to_string(cur.season):"Tu progreso";
+        const std::string label=ranges.size()>1?"Tu progreso  ·  "+range_label(c,ranges,season_at):"Tu progreso";
         text(lx,y,label,white,400,small);text(lx+text_width(label,small)+10,y,std::to_string(watched)+" de "+std::to_string(s1-s0)+" vistos",muted,300,small);y+=30;
         const size_t n=s1-s0;
         if(n<=40){const int gap=4,w=std::max(4,(lw-gap*static_cast<int>(n-1))/static_cast<int>(n));
@@ -539,11 +562,13 @@ void View::draw_detail(const Catalog& c,size_t selected){
     int list_top=panel.y+64;
     if(ranges.size()>1){ // season tabs, scrolled so the active one shows
         std::vector<std::string> labels;std::vector<int> widths;int total=0;
-        for(const auto& r:ranges){labels.push_back("Temporada "+std::to_string(c.entries[r.first].season));widths.push_back(text_width(labels.back(),small)+28);total+=widths.back()+8;}
-        int x0=panel.x+20;const int room=panel.w-40;int offset=0;{int before=0;for(size_t k=0;k<season_at;++k)before+=widths[k]+8;if(before+widths[season_at]>room)offset=before+widths[season_at]-room;}
-        const int left=panel.x+20,right=panel.x+panel.w-20;bool more_left=false,more_right=false;
-        for(size_t k=0;k<labels.size();++k){const SDL_Rect pill{x0-offset,panel.y+18,widths[k],36};const bool on=k==season_at;x0+=widths[k]+8;
-            if(pill.x<left){more_left=true;continue;}if(pill.x+pill.w>right){more_right=true;continue;}
+        for(size_t k=0;k<ranges.size();++k){labels.push_back(range_label(c,ranges,k));widths.push_back(text_width(labels.back(),small)+28);total+=widths.back()+8;}
+        // Show as many tabs as fit, the active one included, filling from the left.
+        const int room=panel.w-40;size_t first_tab=season_at,last_tab=season_at;int used=widths[season_at];
+        while(first_tab>0&&used+8+widths[first_tab-1]<=room){--first_tab;used+=8+widths[first_tab];}
+        while(last_tab+1<labels.size()&&used+8+widths[last_tab+1]<=room){++last_tab;used+=8+widths[last_tab];}
+        const int right=panel.x+panel.w-20;const bool more_left=first_tab>0,more_right=last_tab+1<labels.size();int x0=panel.x+20;
+        for(size_t k=first_tab;k<=last_tab;++k){const SDL_Rect pill{x0,panel.y+18,widths[k],36};const bool on=k==season_at;x0+=widths[k]+8;
             round(pill,18,on?white:mix(card,white,0.08f));text(pill.x+14,pill.y+(36-TTF_FontHeight(small))/2,labels[k],on?ink:mix(white,muted,0.2f),pill.w,small);}
         if(more_left)text(panel.x+6,panel.y+24,"‹",muted,14,small);if(more_right)text(right+4,panel.y+24,"›",muted,14,small);(void)total;
         const std::string count=std::to_string(s1-s0)+" episodios";text(panel.x+panel.w-24-text_width(count,tiny),panel.y+64,count,muted,200,tiny);
@@ -559,7 +584,8 @@ void View::draw_detail(const Catalog& c,size_t selected){
         if(chosen){glow(r,12);round(r,12,picked);}
         const SDL_Rect box{r.x+12,r.y+11,72,48};round(box,8,chosen?mix(card_alt,accent,0.15f):card_alt);
         const std::string num=ep.first.empty()?std::to_string(i-s0+1):ep.first;
-        text(box.x+(box.w-text_width(num,heading))/2,box.y+(box.h-TTF_FontHeight(heading))/2,num,chosen?accent:white,box.w,heading);
+        TTF_Font* nf=num.size()>=4?title:heading; // 4-digit episodes (One Piece) in a smaller size
+        text(box.x+(box.w-text_width(num,nf))/2,box.y+(box.h-TTF_FontHeight(nf))/2,num,chosen?accent:white,box.w,nf);
         if(e.progress>0){rect({box.x,box.y+box.h-4,box.w,4},{0,0,0,140});rect({box.x,box.y+box.h-4,static_cast<int>(box.w*std::min(1.0,e.progress)),4},strong);}
         const bool done=e.progress>=0.97;const int tw=r.w-120-(done?36:0);
         text(r.x+100,r.y+14,ep.second.empty()?e.title:ep.second,chosen?white:mix(white,muted,0.25f),tw,font,TTF_FontHeight(font)+2);
@@ -697,8 +723,8 @@ void View::draw(const Catalog& c,size_t selected,const std::string& status,bool 
     if(home){draw_home(c,selected);
         footer(status,{{"A","Abrir"},{"B","Volver"},{"X","Buscar"},{"L / R","Sección"},{"ZL / ZR","Fila"},{"+","Salir"}});}
     else{draw_grid(c,selected,full_memory);
-        if(detail_view(c)&&season_ranges(c).size()>1)footer(status,{{"A","Reproducir"},{"B","Volver"},{"Izq / Der","Temporada"},{"R3","Mi lista"},{"L / R","Sección"},{"+","Salir"}});
-        else if(detail_view(c))footer(status,{{"A","Reproducir"},{"B","Volver"},{"R3","Mi lista"},{"ZL / ZR","Página"},{"L / R","Sección"},{"+","Salir"}});
+        if(detail_view(c)&&season_ranges(c).size()>1)footer(status,{{"A","Reproducir"},{"B","Volver"},{"Izq / Der",season_count(c)>1?"Temporada":"Bloque"},{"X","Ir al episodio"},{"Y","Más reciente"},{"R3","Mi lista"},{"L / R","Sección"},{"+","Salir"}});
+        else if(detail_view(c))footer(status,{{"A","Reproducir"},{"B","Volver"},{"X","Ir al episodio"},{"R3","Mi lista"},{"ZL / ZR","Página"},{"L / R","Sección"},{"+","Salir"}});
         else if(live_list(c))footer(status,{{"A","Ver"},{"B","Volver"},{"R3","Favorito"},{"L / R","Sección"},{"ZL / ZR","Página"},{"+","Salir"}});
         else footer(status,{{"A","Abrir"},{"B","Volver"},{"X","Buscar"},{"R3","Favorito"},{"L / R","Sección"},{"ZL / ZR","Página"},{"+","Salir"}});}
     top_bar(home);

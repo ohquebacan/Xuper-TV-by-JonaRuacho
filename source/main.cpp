@@ -30,21 +30,23 @@
 #include <switch.h>
 
 #endif
-static bool search_keyboard(xs::View& view,const xs::Catalog& catalog,size_t selected,bool full_memory,std::string& value) {
+static bool search_keyboard(xs::View& view,const xs::Catalog& catalog,size_t selected,bool full_memory,std::string& value,
+    const char* header="Buscar canales, peliculas y series",const char* guide="Escribe parte del titulo",bool numeric=false) {
 #ifdef __SWITCH__
     (void)view;(void)catalog;(void)selected;(void)full_memory;
     SwkbdConfig keyboard;char buffer[241]{};
     if(R_FAILED(swkbdCreate(&keyboard,0)))return false;
     swkbdConfigMakePresetDefault(&keyboard);
-    swkbdConfigSetHeaderText(&keyboard,"Buscar canales, peliculas y series");
-    swkbdConfigSetGuideText(&keyboard,"Escribe parte del titulo");
-    swkbdConfigSetStringLenMax(&keyboard,80);
+    if(numeric)swkbdConfigSetType(&keyboard,SwkbdType_NumPad);
+    swkbdConfigSetHeaderText(&keyboard,header);
+    swkbdConfigSetGuideText(&keyboard,guide);
+    swkbdConfigSetStringLenMax(&keyboard,numeric?5:80);
     const Result result=swkbdShow(&keyboard,buffer,sizeof(buffer));swkbdClose(&keyboard);
     if(R_FAILED(result))return false;
     value=buffer;return !value.empty();
 #else
-    value.clear();SDL_StartTextInput();bool accepted=false,running=true;
-    while(running){view.draw(catalog,selected,"Buscar: "+value+" | Enter: buscar; Esc: cancelar",full_memory);
+    (void)guide;(void)numeric;value.clear();SDL_StartTextInput();bool accepted=false,running=true;
+    while(running){view.draw(catalog,selected,std::string(header)+": "+value+" | Enter: aceptar; Esc: cancelar",full_memory);
         SDL_Event event;while(SDL_PollEvent(&event)){
             if(event.type==SDL_QUIT)running=false;
             if(event.type==SDL_TEXTINPUT&&value.size()+std::strlen(event.text.text)<=240)value+=event.text.text;
@@ -159,6 +161,7 @@ int main(int argc,char** argv){
             featured.push_back(std::move(f));}
     };
     int hero_index=0;
+    bool jump_newest=false; // series page: touch on "Mas reciente"
     // Series that the service lists once per season ("The Office T8", "Temporada 2", "Season 3", "S04")
     // become one card; opening it loads every season and the page shows them as season tabs.
     auto season_of=[](const std::string& title,std::string& base)->int{
@@ -357,7 +360,7 @@ int main(int argc,char** argv){
                 const int x=event.type==SDL_FINGERDOWN?int(event.tfinger.x*1280):event.button.x,y=event.type==SDL_FINGERDOWN?int(event.tfinger.y*720):event.button.y;
                 if(info_page){back=true;continue;}
                 const int hit=view.hit(catalog,selected,x,y);
-                if(hit==-20)toggle_favorite=true;else if(hit<=-2)nav_action=-hit-2;else if(hit>=0){selected=static_cast<size_t>(hit);view.nav_focus=-1;play=true;}
+                if(hit==-21)jump_newest=true;else if(hit==-20)toggle_favorite=true;else if(hit<=-2)nav_action=-hit-2;else if(hit>=0){selected=static_cast<size_t>(hit);view.nav_focus=-1;play=true;}
             }
             if(event.type==SDL_KEYDOWN){
                 switch(event.key.keysym.sym){
@@ -423,6 +426,22 @@ int main(int argc,char** argv){
             if(down||back){view.nav_focus=-1;redraw=true;back=false;}if(play){nav_action=view.nav_focus;play=false;}
             up=down=left=right=next=previous=false;
         }else if(up&&catalog.entries.empty()){view.nav_focus=view.active_nav;up=false;redraw=true;}
+        // Series page: Y jumps to the newest episode, X asks for an episode number (long series like One Piece).
+        if(!info_page&&view.nav_focus<0&&nav_action<0&&view.detail_page(catalog)&&catalog.entries.size()>1){
+            if(login){login=false;jump_newest=true;}
+            if(search){search=false;std::string number;
+                if(search_keyboard(view,catalog,selected,full_memory,number,"Ir al episodio","Numero de episodio",true)){
+                    const int wanted=std::atoi(number.c_str());const int season=catalog.entries[selected].season;long found=-1;
+                    auto episode=[](const std::string& t){return t.rfind("Episodio ",0)==0?std::atoi(t.c_str()+9):0;};
+                    for(int pass=0;pass<2&&found<0;++pass)for(size_t i=0;i<catalog.entries.size();++i) // this season first, then any
+                        if(episode(catalog.entries[i].title)==wanted&&(pass==1||catalog.entries[i].season==season)){found=static_cast<long>(i);break;}
+                    if(found<0&&wanted>0&&static_cast<size_t>(wanted)<=catalog.entries.size())found=wanted-1;
+                    if(found>=0){selected=static_cast<size_t>(found);status="Episodio "+std::to_string(wanted)+". A: reproducir.";}
+                    else status="No hay episodio "+number+" en esta serie.";}
+                redraw=true;}
+            if(jump_newest){jump_newest=false;selected=catalog.entries.size()-1;status="Episodio más reciente. A: reproducir.";redraw=true;}
+        }
+        jump_newest=false;
         if(nav_action==0)login=true;
         if(login){
             if(!session){

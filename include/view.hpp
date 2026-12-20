@@ -28,12 +28,13 @@ public:
     int hero_index=0,hero_count=0; // Inicio banner: which featured title, and how many (dots)
     SDL_Color c_accent{},c_strong{},c_panel{},c_picked{},c_line{};
     bool poll_images(){return images&&images->poll();}
+    bool detail_page(const Catalog& catalog)const; // series / movie page (episodes of one title)
     int columns(const Catalog& catalog)const;
     int page_size(const Catalog& catalog)const;
     // Next selection for a d-pad move; -1 means "move up into the tab bar".
     long move(const Catalog& catalog,size_t selected,int dx,int dy)const;
     static constexpr int tab_count=7;
-    // -20 favorite / Mi lista action; -2..-8 tabs; -1 no hit; >=0 catalogue index. Uses the last draw.
+    // -21 newest episode (series page); -20 favorite / Mi lista action; -2..-8 tabs; -1 no hit; >=0 catalogue index. Uses the last draw.
     int hit(const Catalog& catalog,size_t selected,int x,int y)const;
     TTF_Font* font_heading()const{return heading;}TTF_Font* font_small()const{return small;}TTF_Font* font_tiny()const{return tiny;}
     void close();~View(){close();}
