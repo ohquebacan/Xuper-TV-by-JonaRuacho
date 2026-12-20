@@ -22,7 +22,7 @@ test-service:
 	python tests/test_ranger_service.py build-host/service_probe
 player:
 	@mkdir -p build-host
-	$(CXX) $(CXXFLAGS) $(MBEDTLS_CFLAGS) $(CURL_CFLAGS) source/main.cpp source/catalog.cpp source/player.cpp source/view.cpp source/trace.cpp source/codec.cpp source/ranger_codec.cpp source/service.cpp source/artwork.cpp \
+	$(CXX) $(CXXFLAGS) $(MBEDTLS_CFLAGS) $(CURL_CFLAGS) source/main.cpp source/catalog.cpp source/player.cpp source/view.cpp source/trace.cpp source/codec.cpp source/ranger_codec.cpp source/service.cpp source/artwork.cpp source/logos.cpp source/tmdb.cpp \
 	    $$(pkg-config --cflags --libs sdl2 SDL2_ttf mpv) $(MBEDTLS_LIBS) $(CURL_LIBS) -lpng16 -ljpeg -lwebp -pthread -o build-host/xuperswitch
 clean:
 	rm -rf build-host

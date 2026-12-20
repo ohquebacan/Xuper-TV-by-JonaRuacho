@@ -14,6 +14,8 @@
 #include "saved_catalog.hpp"
 #include "support_info.hpp"
 #include "theme.hpp"
+#include "logos.hpp"
+#include "tmdb.hpp"
 #include <thread>
 #include <atomic>
 #ifdef __SWITCH__
@@ -85,6 +87,7 @@ int main(int argc,char** argv){
     size_t selected=0;bool running=true,redraw=true,autoload=true;
     int info_page=0; // 1 Apoyar, 2 Acerca de, 3 Temas: full screen pages closed with B/A/Y or a touch
     int theme_sel=view.theme_index,theme_saved=view.theme_index;bool oled_saved=view.oled_on;
+    Uint32 last_input=0,last_rotate=0; // Inicio banner turns to the next featured title after 9 s without input
     xs::Catalog root_catalog;
     std::atomic<bool> cancel_task{false};std::atomic<size_t> task_done{0},task_total{0};
     std::shared_ptr<xs::ServiceSession> session;
@@ -110,19 +113,60 @@ int main(int argc,char** argv){
             e.progress=playback_history.progress(e.content_id);
             c.entries.push_back(std::move(e));}
         return c;};
-    // Inicio: banner with the last thing watched, then rows (Recientes, favorite channels, Explorar).
-    auto home=[&]{xs::Catalog c;c.title="Inicio";auto recent=recents().entries;
-        if(!recent.empty()){xs::Entry hero=recent[0];hero.group="hero";c.entries.push_back(hero);
+    // Channel logos from iptv-org for channels the service sends without one.
+    auto add_logos=[](std::vector<xs::Entry>& list){for(auto& e:list)if(e.kind==xs::EntryKind::Channel&&e.artwork.empty()){
+        e.artwork=xs::channel_logo(e.title);if(!e.artwork.empty())e.artwork_cache=xs::artwork_key(e.artwork);}};
+    // Inicio data, loaded once after the catalog: featured titles for the banner, the newest movies
+    // and series (a "2026" / "Estrenos" / "Popular" category when the service has one) and popular channels.
+    std::vector<xs::Entry> featured,new_movies,new_series,live_popular;bool featured_loaded=false;
+    auto pick=[](const std::vector<xs::Entry>& list,std::initializer_list<const char*> prefer)->const xs::Entry*{
+        for(const char* want:prefer)for(const auto& e:list)if((e.kind==xs::EntryKind::VodCategory||e.kind==xs::EntryKind::Category)&&xs::logo_key(e.title).find(want)!=std::string::npos)return &e;
+        for(const auto& e:list)if(e.kind==xs::EntryKind::VodCategory||e.kind==xs::EntryKind::Category)return &e;
+        return nullptr;};
+    auto load_featured=[&]{
+        featured_loaded=true;featured.clear();new_movies.clear();new_series.clear();live_popular.clear();
+        for(const char* type:{"1","0"}){
+            auto section=std::find_if(root_catalog.entries.begin(),root_catalog.entries.end(),[&](const xs::Entry& e){return e.kind==xs::EntryKind::Section&&e.program_type==type;});
+            if(section==root_catalog.entries.end())continue;
+            const auto cats=xs::service_browse(session,*section);if(!cats.ok)continue;
+            const xs::Entry* cat=pick(cats.catalog.entries,{"estreno","2026","nuevo","novedad","reciente","2025","popular"});if(!cat)continue;
+            const auto list=xs::service_browse(session,*cat);if(!list.ok)continue;
+            auto& out=type[0]=='1'?new_movies:new_series;
+            for(const auto& e:list.catalog.entries)if(e.kind==xs::EntryKind::Asset&&out.size()<14){auto copy=e;if(copy.program_type.empty())copy.program_type=type;out.push_back(std::move(copy));}
+        }
+        if(const xs::Entry* cat=pick(root_catalog.entries,{"masvisto","popular","nacional","deporte"})){
+            const auto list=xs::service_channels(session,cat->column_id);
+            if(list.ok)for(const auto& e:list.catalog.entries){if(live_popular.size()>=14)break;live_popular.push_back(e);}
+            add_logos(live_popular);}
+        // Banner: 4 movies and 2 series with a picture; TMDB adds a wide backdrop, the year and the rating.
+        for(int pass=0;pass<2;++pass)for(const auto& e:pass==0?new_movies:new_series){
+            if(featured.size()>=(pass==0?4u:6u))break;if(e.artwork.empty())continue;
+            xs::Entry f=e;xs::TmdbInfo info;
+            if(xs::tmdb_lookup(e.title,e.program_type=="0",info)){
+                if(!info.backdrop.empty()){f.artwork=info.backdrop;f.artwork_cache=xs::artwork_key(f.artwork);}
+                if(f.description.empty())f.description=info.overview;
+                char rating[16];std::snprintf(rating,sizeof rating,"%.1f",info.rating);for(char& ch:rating)if(ch=='.')ch=',';
+                f.badge=info.year+(info.rating>0?std::string(info.year.empty()?"":"  ·  ")+"TMDB "+rating:"");}
+            featured.push_back(std::move(f));}
+    };
+    int hero_index=0;
+    // Inicio: featured banner, then Continua viendo, En vivo ahora, new movies and series, Mi lista
+    // and the Temas / Apoyar / Acerca de tiles. TV en vivo, Peliculas and Series are tabs above.
+    auto home=[&]{xs::Catalog c;c.title="Inicio";auto recent=recents().entries;size_t from=0;
+        view.hero_count=static_cast<int>(featured.size());view.hero_index=hero_index;
+        if(!featured.empty()){xs::Entry hero=featured[static_cast<size_t>(hero_index)%featured.size()];hero.group="hero";c.entries.push_back(hero);}
+        else if(!recent.empty()){xs::Entry hero=recent[0];hero.group="hero";c.entries.push_back(hero);from=1;
             if(!hero.series_id.empty()){xs::Entry episodes=hero;episodes.query="open_series";c.entries.push_back(episodes);}}
-        for(size_t i=1;i<recent.size()&&i<=12;++i){auto e=recent[i];e.group="Recientes";c.entries.push_back(std::move(e));}
+        for(size_t i=from;i<recent.size()&&i<from+12;++i){auto e=recent[i];e.group="Continúa viendo";c.entries.push_back(std::move(e));}
+        {std::vector<xs::Entry> live;for(const auto& e:saved.favorites){if(live.size()>=8)break;live.push_back(e);}
+            for(const auto& e:live_popular){if(live.size()>=14)break;if(std::none_of(live.begin(),live.end(),[&](const xs::Entry& x){return x.channel_code==e.channel_code;}))live.push_back(e);}
+            add_logos(live);for(auto& e:live){e.group="En vivo ahora";c.entries.push_back(std::move(e));}}
+        for(auto e:new_movies){e.group="Películas nuevas";c.entries.push_back(std::move(e));}
+        for(auto e:new_series){e.group="Series nuevas";c.entries.push_back(std::move(e));}
         size_t wishes=0;for(auto e:saved.wishlist){if(wishes++>=12)break;e.group="Mi lista";c.entries.push_back(std::move(e));}
-        size_t favorites=0;for(auto e:saved.favorites){if(favorites++>=12)break;e.group="Favoritos en vivo";c.entries.push_back(std::move(e));}
-        xs::Entry tv;tv.title="TV en vivo";tv.kind=xs::EntryKind::LiveSection;tv.group="Explorar";c.entries.push_back(tv);
-        for(const char* type:{"1","0"}){auto i=std::find_if(root_catalog.entries.begin(),root_catalog.entries.end(),[&](const xs::Entry& e){return e.kind==xs::EntryKind::Section&&e.program_type==type;});
-            if(i!=root_catalog.entries.end()){auto e=*i;e.group="Explorar";c.entries.push_back(std::move(e));}}
-        if(xs::support_enabled()){xs::Entry donate;donate.title="Apoyar";donate.kind=xs::EntryKind::Donation;donate.group="Explorar";c.entries.push_back(donate);}
-        xs::Entry themes;themes.title="Temas";themes.kind=xs::EntryKind::Themes;themes.group="Explorar";c.entries.push_back(themes);
-        xs::Entry about;about.title="Acerca de";about.kind=xs::EntryKind::About;about.group="Explorar";c.entries.push_back(about);
+        xs::Entry themes;themes.title="Temas";themes.kind=xs::EntryKind::Themes;themes.group="Más";c.entries.push_back(themes);
+        if(xs::support_enabled()){xs::Entry donate;donate.title="Apoyar";donate.kind=xs::EntryKind::Donation;donate.group="Más";c.entries.push_back(donate);}
+        xs::Entry about;about.title="Acerca de";about.kind=xs::EntryKind::About;about.group="Más";c.entries.push_back(about);
         return c;};
     auto wishlist=[&]{xs::Catalog c;c.title="Mi lista";c.entries=saved.wishlist;return c;};
     // The movie or series a Mi lista action refers to: an Asset card, or the series/movie
@@ -219,6 +263,10 @@ int main(int argc,char** argv){
         // Sections in tab order (Inicio, TV en vivo, Peliculas, Series, Favoritos, Recientes, Mi lista), wrapping around.
         if(!info_page&&nav_action<0&&(section_next||section_prev)){const int n=xs::View::tab_count,base=view.nav_focus>=0?view.nav_focus:view.active_nav;
             nav_action=(base+(section_next?1:n-1))%n;view.nav_focus=-1;}
+        {const Uint32 now=SDL_GetTicks();
+            if(up||down||left||right||play||back||search||login||next||previous||section_next||section_prev||toggle_favorite||nav_action>=0)last_input=now;
+            if(!info_page&&catalog.title=="Inicio"&&featured.size()>1&&now-last_input>9000&&now-last_rotate>9000){
+                last_rotate=now;++hero_index;const size_t keep=selected;catalog=home();selected=std::min(keep,catalog.entries.size()-1);redraw=true;}}
         // Temas: the d-pad applies each theme live; A saves, B restores, X toggles pure black.
         if(info_page==3){
             int sel=theme_sel;bool oled=view.oled_on;
@@ -254,6 +302,7 @@ int main(int argc,char** argv){
             if(session&&root_catalog.entries.empty()){
                 xs::BrowseResult result;load([&]{result=xs::service_root(session);},"Reintentando carga del catalogo...");status=result.status;if(result.ok)root_catalog=std::move(result.catalog);
             }
+            if(session&&!featured_loaded&&!root_catalog.entries.empty())load([&]{load_featured();},"Preparando tu inicio...",true);
             if(session){catalog=home();if(!root_catalog.entries.empty())status="Elige que quieres ver. X: buscar en todo el catalogo.";else status+=" Pulsa Y para reintentar el catalogo.";}else {catalog.title="Sin conexion";status+=" Pulsa Y para reintentar.";}
             selected=0;history.clear();view.active_nav=0;view.nav_focus=-1;redraw=true;
         }
@@ -261,7 +310,7 @@ int main(int argc,char** argv){
             if(nav_action==5){history.emplace_back(catalog,selected);catalog=recents();selected=0;view.active_nav=5;view.nav_focus=-1;redraw=true;continue;}
             if(nav_action==6){history.emplace_back(catalog,selected);catalog=wishlist();selected=0;view.active_nav=6;view.nav_focus=-1;
                 status=catalog.entries.empty()?"Guarda peliculas y series con R3 para verlas despues.":"A: abrir   R3: quitar de Mi lista";redraw=true;continue;}
-            if(nav_action==4){history.emplace_back(catalog,selected);catalog={};catalog.title="Favoritos";catalog.entries=saved.favorites;selected=0;view.active_nav=4;view.nav_focus=-1;redraw=true;}
+            if(nav_action==4){history.emplace_back(catalog,selected);catalog={};catalog.title="Favoritos";catalog.entries=saved.favorites;add_logos(catalog.entries);selected=0;view.active_nav=4;view.nav_focus=-1;redraw=true;}
             else if(session){
                 if(nav_action==1){history.emplace_back(catalog,selected);catalog={};catalog.title="TV en vivo";for(const auto& e:root_catalog.entries)if(e.kind==xs::EntryKind::Category)catalog.entries.push_back(e);selected=0;}
                 else{const std::string type=nav_action==2?"1":"0";const auto i=std::find_if(root_catalog.entries.begin(),root_catalog.entries.end(),[&](const xs::Entry& e){return e.kind==xs::EntryKind::Section&&e.program_type==type;});
@@ -352,6 +401,7 @@ int main(int argc,char** argv){
                     xs::BrowseResult result;load([&]{result=entry.kind==xs::EntryKind::Category?xs::service_channels(session,entry.column_id):xs::service_browse(session,entry);},"Cargando "+entry.title+"...");status=result.status;
                     if(result.catalog.title.empty())result.catalog.title=entry.title;
                     xs::trace(result.ok?"catalog:browse_loaded":"catalog:browse_failed");
+                    if(result.ok)add_logos(result.catalog.entries);
                     if(result.ok){const bool from_home=catalog.title=="Inicio";history.emplace_back(std::move(catalog),selected);catalog=std::move(result.catalog);selected=0;mark_progress(catalog);
                         if(from_home&&entry.kind==xs::EntryKind::Section)view.active_nav=entry.program_type=="1"?2:3;}
                 }else if(!full_memory)status="Abre hbmenu manteniendo R sobre un juego para probar el video.";

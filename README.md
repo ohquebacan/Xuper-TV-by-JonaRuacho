@@ -23,6 +23,14 @@ no necesitas compilar ni configurar desde una APK para este paquete.
   del control siempre visibles abajo.
 - Apoyar: aportacion voluntaria a quien mantiene esta version. Se configura en
   `include/support_info.hpp` y el QR se genera con `tools/make_donation_qr.py`.
+- **Logos de canales:** `romfs/logos.tsv` sale de [iptv-org](https://github.com/iptv-org/api)
+  (dominio público). Para actualizarlo: `python3 tools/make_channel_logos.py`.
+- **Imágenes de TMDB (opcional):** el banner de Inicio usa fondos, año y calificación de
+  [TMDB](https://www.themoviedb.org/) cuando la compilación tiene una clave. Crea una clave
+  gratuita de desarrollador (uso no comercial) y guárdala en GitHub como secreto
+  `TMDB_API_KEY`; la clave queda dentro del `.nro`, así que ninguna consola necesita
+  configurar nada. Sin el secreto la app usa solo las imágenes del servicio. Una consola puede
+  usar otra clave poniéndola en `/config/xupertv-nx/tmdb.txt`.
 
 El usuario confirma reproduccion de TV, peliculas y series con la base 0.13.
 La interfaz 0.14 paso pruebas locales; requiere validacion en consola. Consulta

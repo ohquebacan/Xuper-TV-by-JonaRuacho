@@ -27,6 +27,10 @@ jobs:
           dkp-pacman -U --noconfirm /tmp/switch-ffmpeg.pkg.tar.zst /tmp/switch-libmpv.pkg.tar.zst
       - name: Compilar NRO y empaquetar
         shell: bash
+        env:
+          # Clave gratuita de TMDB (no comercial). Si el secreto no existe, la app usa solo
+          # las imagenes del servicio. Ver include/tmdb.hpp.
+          TMDB_KEY: ${{ secrets.TMDB_API_KEY }}
         run: |
           make -j2
           mkdir -p dist

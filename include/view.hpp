@@ -25,6 +25,7 @@ public:
     // OQB theme (include/theme.hpp). The c_* copies feed the video player overlay.
     void set_theme(int index,bool oled);
     int theme_index=0;bool oled_on=false;
+    int hero_index=0,hero_count=0; // Inicio banner: which featured title, and how many (dots)
     SDL_Color c_accent{},c_strong{},c_panel{},c_picked{},c_line{};
     bool poll_images(){return images&&images->poll();}
     int columns(const Catalog& catalog)const;
@@ -54,6 +55,8 @@ private:
     void fill_circle(int cx,int cy,int r,SDL_Color color);
     void draw_tile(const Entry& e,SDL_Rect r,bool chosen,size_t index);
     void draw_poster(const Entry& e,SDL_Rect r,bool chosen,bool badge);
+    void draw_card(int kind,const Entry& e,SDL_Rect r,bool chosen,size_t index);
+    void draw_live(const Catalog& c,size_t selected);
     void draw_hero(const Catalog& c,size_t start,size_t len,size_t selected,int top,bool content);
     void draw_grid(const Catalog& c,size_t selected,bool full_memory);
     void draw_wide_card(const Entry& e,SDL_Rect r,bool chosen);
