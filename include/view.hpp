@@ -25,6 +25,8 @@ public:
     // OQB theme (include/theme.hpp). The c_* copies feed the video player overlay.
     void set_theme(int index,bool oled);
     int theme_index=0;bool oled_on=false;
+    int donation_popup=-1; // donation invite over the screen: seconds until it can close, -1 hidden
+    void draw_donation_popup();
     int hero_index=0,hero_count=0; // Inicio banner: which featured title, and how many (dots)
     SDL_Color c_accent{},c_strong{},c_panel{},c_picked{},c_line{};
     bool poll_images(){return images&&images->poll();}

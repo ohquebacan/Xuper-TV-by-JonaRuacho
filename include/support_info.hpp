@@ -17,4 +17,12 @@ inline constexpr const char* support_message=
     "Es voluntario y por la cantidad que prefieras.\n"
     "Nos ayuda a mantener y mejorar XuperTV NX; puedes usarla sin donar.";
 inline bool support_enabled(){return support_url[0]!='\0';}
+// Invitacion que salta sola: la primera vez que se abre la app y despues como mucho una vez
+// cada 3 dias (la misma regla de tiempo que OQB Updater). "En otra ocasion" se habilita a los 4 s.
+inline constexpr const char* support_popup_text=
+    "XuperTV NX es gratis y lo seguirá siendo. Si te ha servido y quieres apoyar el proyecto, "
+    "escanea el código con tu teléfono y colabora con la cantidad que prefieras.\n\n"
+    "Es totalmente voluntario: puedes seguir usando la app con normalidad.";
+inline constexpr long support_popup_every=3L*24*60*60;
+inline constexpr int support_popup_wait=4;
 }

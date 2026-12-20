@@ -745,7 +745,29 @@ void View::draw(const Catalog& c,size_t selected,const std::string& status,bool 
         else if(live_list(c))footer(status,{{"A","Ver"},{"B","Volver"},{"R3","Favorito"},{"L / R","Sección"},{"ZL / ZR","Página"},{"+","Salir"}});
         else footer(status,{{"A","Abrir"},{"B","Volver"},{"X","Buscar"},{"R3","Favorito"},{"L / R","Sección"},{"ZL / ZR","Página"},{"+","Salir"}});}
     top_bar(home);
+    if(donation_popup>=0)draw_donation_popup();
     SDL_RenderPresent(renderer);
+}
+// The donation invite: the app dimmed underneath, a panel with the text, the QR and a
+// "En otra ocasion" button that only works when the countdown ends.
+void View::draw_donation_popup(){
+    rect({0,0,1280,720},{0,0,0,190});
+    const SDL_Rect p{170,130,940,460};round({p.x-1,p.y-1,p.w+2,p.h+2},22,line);round(p,21,card);
+    const int lx=p.x+48,lw=520;
+    text(lx,p.y+44,support_title,white,lw,large);
+    text(lx,p.y+112,support_popup_text,mix(white,muted,0.25f),lw,font,TTF_FontLineSkip(font)*8);
+    const bool ready=donation_popup==0;const std::string label=ready?"En otra ocasión":"En otra ocasión ("+std::to_string(donation_popup)+")";
+    const SDL_Rect b{lx,p.y+p.h-92,text_width(label,font)+(ready?84:48),52};
+    round(b,12,ready?strong:card_alt);int x=b.x+24;
+    if(ready)x+=glyph(x,b.y+15,"A")+12;
+    text(x,b.y+(52-TTF_FontHeight(font))/2,label,ready?on_accent:muted,b.w,font);
+    if(support_qr_size>0){
+        const int cell=std::max(1,300/(support_qr_size+8)),box=cell*(support_qr_size+8);const SDL_Rect q{p.x+p.w-48-box,p.y+(p.h-box)/2-14,box,box};
+        round({q.x-6,q.y-6,q.w+12,q.h+12},18,{255,255,255,255});
+        for(int y=0;y<support_qr_size;++y)for(int x2=0;x2<support_qr_size;++x2)
+            if(support_qr[y][x2]=='1')rect({q.x+(x2+4)*cell,q.y+(y+4)*cell,cell,cell},{0,0,0,255});
+        text(q.x+(box-text_width(support_method,small))/2,q.y+box+18,support_method,accent,box,small);
+    }
 }
 // Apoyar: voluntary donation page with the maintainers' public link and its QR.
 void View::donation(){

@@ -43,8 +43,9 @@ inline constexpr const char* theme_dir=".";
 inline constexpr const char* theme_path="tema.txt";
 inline constexpr const char* oled_path="oled.txt";
 #endif
-// Missing or invalid file: theme 0, Verde OQB, and OLED off.
-inline int load_theme(){int i=0;if(FILE* f=std::fopen(theme_path,"r")){if(std::fscanf(f,"%d",&i)!=1)i=0;std::fclose(f);}return i>=0&&i<theme_count?i:0;}
+// Missing or invalid file: theme 6, Neon (the one Emilio picked as default), and OLED off.
+inline constexpr int default_theme=6;
+inline int load_theme(){int i=default_theme;if(FILE* f=std::fopen(theme_path,"r")){if(std::fscanf(f,"%d",&i)!=1)i=default_theme;std::fclose(f);}return i>=0&&i<theme_count?i:default_theme;}
 inline bool load_oled(){int v=0;if(FILE* f=std::fopen(oled_path,"r")){if(std::fscanf(f,"%d",&v)!=1)v=0;std::fclose(f);}return v==1;}
 inline bool save_theme(int index,bool oled){
 #ifdef __SWITCH__

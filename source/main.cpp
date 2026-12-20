@@ -163,6 +163,12 @@ int main(int argc,char** argv){
     };
     int hero_index=0;
     bool jump_newest=false; // series page: touch on "Mas reciente"
+    bool donation_checked=false,donation_open=false;Uint32 donation_since=0;
+#ifdef __SWITCH__
+    const char* donation_path="sdmc:/config/xupertv-nx/apoyo.txt"; // when the invite was last shown
+#else
+    const char* donation_path="apoyo.txt";
+#endif
     // Series that the service lists once per season ("The Office T8", "Temporada 2", "Season 3", "S04")
     // become one card; opening it loads every season and the page shows them as season tabs.
     auto season_of=[](const std::string& title,std::string& base)->int{
@@ -359,7 +365,7 @@ int main(int argc,char** argv){
             if(event.type==SDL_MOUSEWHEEL){previous|=event.wheel.y>0;next|=event.wheel.y<0;}
             if(event.type==SDL_MOUSEBUTTONDOWN||event.type==SDL_FINGERDOWN){
                 const int x=event.type==SDL_FINGERDOWN?int(event.tfinger.x*1280):event.button.x,y=event.type==SDL_FINGERDOWN?int(event.tfinger.y*720):event.button.y;
-                if(info_page){back=true;continue;}
+                if(info_page||donation_open){back=true;continue;}
                 const int hit=view.hit(catalog,selected,x,y);
                 if(hit==-21)jump_newest=true;else if(hit==-20)toggle_favorite=true;else if(hit<=-2)nav_action=-hit-2;else if(hit>=0){selected=static_cast<size_t>(hit);view.nav_focus=-1;play=true;}
             }
@@ -402,6 +408,21 @@ int main(int argc,char** argv){
                 up|=(held&(HidNpadButton_Up|HidNpadButton_StickLUp))!=0;down|=(held&(HidNpadButton_Down|HidNpadButton_StickLDown))!=0;
                 left|=(held&(HidNpadButton_Left|HidNpadButton_StickLLeft))!=0;right|=(held&(HidNpadButton_Right|HidNpadButton_StickLRight))!=0;}}
 #endif
+        // Donation invite: first time the app opens, then at most once every 3 days, once Inicio is up.
+        if(!donation_checked&&catalog.title=="Inicio"&&(featured_loaded||!session)&&xs::support_enabled()){donation_checked=true;
+            const long long now=static_cast<long long>(std::time(nullptr));long long last=0;
+            if(FILE* f=std::fopen(donation_path,"r")){if(std::fscanf(f,"%lld",&last)!=1)last=0;std::fclose(f);}
+            if(last<=0||now-last>=xs::support_popup_every||now<last){
+#ifdef __SWITCH__
+                mkdir("sdmc:/config",0777);mkdir("sdmc:/config/xupertv-nx",0777);
+#endif
+                if(FILE* f=std::fopen(donation_path,"w")){std::fprintf(f,"%lld\n",now);std::fclose(f);}
+                donation_open=true;donation_since=SDL_GetTicks();}}
+        if(donation_open){
+            const int wait=std::max(0,xs::support_popup_wait-static_cast<int>((SDL_GetTicks()-donation_since)/1000));
+            if(wait!=view.donation_popup){view.donation_popup=wait;redraw=true;}
+            if(wait==0&&(play||back)){donation_open=false;view.donation_popup=-1;redraw=true;}
+            up=down=left=right=play=back=search=login=next=previous=section_next=section_prev=toggle_favorite=reload=false;nav_action=-1;jump_newest=false;}
         // Sections in tab order (Inicio, TV en vivo, Peliculas, Series, Favoritos, Recientes, Mi lista), wrapping around.
         if(!info_page&&nav_action<0&&(section_next||section_prev)){const int n=xs::View::tab_count,base=view.nav_focus>=0?view.nav_focus:view.active_nav;
             nav_action=(base+(section_next?1:n-1))%n;view.nav_focus=-1;}
