@@ -3,6 +3,9 @@
 #include "service.hpp"
 #include "view.hpp"
 #include "trace.hpp"
+#include "temporary_proxy.hpp"
+#define JSON_NOEXCEPTION 1
+#include "json.hpp"
 #include <fstream>
 #include <cstdio>
 #include <algorithm>
@@ -75,6 +78,22 @@ int main(int argc,char** argv){
 #endif
     std::ifstream input(path);xs::Catalog catalog=xs::read_m3u(input);
     std::string status="Conectando...";
+    {
+#ifdef __SWITCH__
+        std::ifstream proxy_file("sdmc:/switch/xuperswitch/proxy.json");
+#else
+        std::ifstream proxy_file("proxy.json");
+#endif
+        if(proxy_file){
+            auto proxy_config=nlohmann::json::parse(proxy_file,nullptr,false);
+            if(proxy_config.is_object()&&proxy_config.contains("proxy")&&proxy_config["proxy"].is_string()&&
+               proxy_config.contains("segundos")&&proxy_config["segundos"].is_number_integer()){
+                const auto duration=proxy_config["segundos"].get<long long>();
+                if(duration>=1&&duration<=600&&xs::temporary_proxy.configure(proxy_config["proxy"].get<std::string>(),static_cast<int>(duration)))
+                    xs::temporary_proxy.start();
+            }
+        }
+    }
     if(!input.is_open())status="No se pudo abrir catalog.m3u.";
 #ifdef __SWITCH__
     const bool romfs=R_SUCCEEDED(romfsInit()); // OQB fonts live in the .nro
@@ -358,7 +377,7 @@ int main(int argc,char** argv){
         if(!info_page&&fill_previews())redraw=true;
         if(redraw){view.favorite=!catalog.entries.empty()&&saved.contains(catalog.entries[std::min(selected,catalog.entries.size()-1)]);
             {xs::Entry asset;view.wish_state=wish_target(asset)?(saved.wished(asset)?1:0):-1;}if(info_page==1)view.donation();else if(info_page==2)view.about();else if(info_page==3)view.themes(theme_sel,theme_saved);else view.draw(catalog,selected,status,full_memory);redraw=false;}
-        bool up=false,down=false,left=false,right=false,play=false,reload=false,login=autoload,search=false,back=false,next=false,previous=false,toggle_favorite=false,section_next=false,section_prev=false;int nav_action=-1;autoload=false;SDL_Event event;
+        bool up=false,down=false,left=false,right=false,play=false,reload=false,login=autoload,search=false,back=false,next=false,previous=false,toggle_favorite=false,section_next=false,section_prev=false,toggle_proxy=false;int nav_action=-1;autoload=false;SDL_Event event;
         while(SDL_PollEvent(&event)){
             if(event.type==SDL_QUIT)running=false;
             if(event.type==SDL_WINDOWEVENT)redraw=true;
@@ -382,6 +401,7 @@ int main(int argc,char** argv){
                     case SDLK_x:search=true;break;
                     case SDLK_l:reload=true;break;
                     case SDLK_y:login=true;break;
+                    case SDLK_v:toggle_proxy=true;break;
                     case SDLK_b:back=true;break;
                     case SDLK_PAGEDOWN:next=true;break;
                     case SDLK_PAGEUP:previous=true;break;
@@ -402,12 +422,20 @@ int main(int argc,char** argv){
         // L / R: previous / next section from any screen. ZL / ZR: previous / next page (rows on Inicio).
         section_next|=(buttons&HidNpadButton_R)!=0;section_prev|=(buttons&HidNpadButton_L)!=0;
         next|=(buttons&HidNpadButton_ZR)!=0;previous|=(buttons&HidNpadButton_ZL)!=0;
+        toggle_proxy|=(buttons&HidNpadButton_StickL)!=0;
         {const u64 held=padGetButtons(&pad)&dir_mask;const Uint32 now=SDL_GetTicks();
             if(held!=hold_dir){hold_dir=held;hold_start=now;last_repeat=now;}
             else if(held&&now-hold_start>380&&now-last_repeat>=90){last_repeat=now;
                 up|=(held&(HidNpadButton_Up|HidNpadButton_StickLUp))!=0;down|=(held&(HidNpadButton_Down|HidNpadButton_StickLDown))!=0;
                 left|=(held&(HidNpadButton_Left|HidNpadButton_StickLLeft))!=0;right|=(held&(HidNpadButton_Right|HidNpadButton_StickLRight))!=0;}}
 #endif
+        // L3 (clic stick izquierdo) / tecla V: activa o desactiva el proxy temporal para nuevas solicitudes.
+        if(toggle_proxy){
+            if(!xs::temporary_proxy.active_address().empty()){xs::temporary_proxy.stop();status="Proxy desactivado para nuevas solicitudes.";}
+            else if(xs::temporary_proxy.start())status="Proxy activado temporalmente. Pulsa Y para reintentar la conexion.";
+            else status="Configura proxy.json antes de activar el proxy.";
+            redraw=true;
+        }
         // Donation invite: first time the app opens, then at most once every 3 days, once Inicio is up.
         if(!donation_checked&&catalog.title=="Inicio"&&(featured_loaded||!session)&&xs::support_enabled()){donation_checked=true;
             const long long now=static_cast<long long>(std::time(nullptr));long long last=0;

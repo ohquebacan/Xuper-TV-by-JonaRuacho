@@ -5,6 +5,7 @@
 #include "ranger_codec.hpp"
 #include "trace.hpp"
 #include "installation.hpp"
+#include "temporary_proxy.hpp"
 #include <curl/curl.h>
 #define JSON_NOEXCEPTION 1
 #include "json.hpp"
@@ -54,6 +55,9 @@ static bool request(const std::string& url,const std::string* post,const Json& c
     if(!handle){http_share();handle=curl_easy_init();}else curl_easy_reset(handle);
     CURL* curl=handle;if(!curl){error="No se pudo iniciar HTTP.";return false;}
     if(CURLSH* share=http_share())curl_easy_setopt(curl,CURLOPT_SHARE,share);
+    // Optional temporary proxy for portal requests (reset above clears it each call).
+    const std::string proxy=temporary_proxy.active_address();
+    if(!proxy.empty()){curl_easy_setopt(curl,CURLOPT_PROXY,proxy.c_str());curl_easy_setopt(curl,CURLOPT_NOPROXY,"");}
     Buffer response;curl_slist* headers=nullptr;
     curl_easy_setopt(curl,CURLOPT_URL,url.c_str());
     curl_easy_setopt(curl,CURLOPT_ACCEPT_ENCODING,"");
