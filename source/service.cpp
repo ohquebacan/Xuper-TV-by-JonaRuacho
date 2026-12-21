@@ -57,7 +57,7 @@ static bool request(const std::string& url,const std::string* post,const Json& c
     Buffer response;curl_slist* headers=nullptr;
     curl_easy_setopt(curl,CURLOPT_URL,url.c_str());
     curl_easy_setopt(curl,CURLOPT_ACCEPT_ENCODING,"");
-    curl_easy_setopt(curl,CURLOPT_CONNECTTIMEOUT,10L);curl_easy_setopt(curl,CURLOPT_TIMEOUT,25L);
+    curl_easy_setopt(curl,CURLOPT_CONNECTTIMEOUT,post?6L:10L);curl_easy_setopt(curl,CURLOPT_TIMEOUT,25L);
     curl_easy_setopt(curl,CURLOPT_SSL_VERIFYPEER,1L);curl_easy_setopt(curl,CURLOPT_SSL_VERIFYHOST,2L);
     // Never forward sign-in requests or credentials to a redirected host.
     curl_easy_setopt(curl,CURLOPT_FOLLOWLOCATION,post||!follow_get?0L:1L);
@@ -175,25 +175,43 @@ LoginAttempt service_login(const std::string& path,const std::string& username,c
     else out.status="Acceso aceptado. Lista cargada; reproduccion pendiente de comprobar.";
     return out;
 }
-struct ServiceSession {Json config;Json common;Json identity;std::string playlist;std::map<int,Catalog> channels;std::vector<int> live_categories;};
+struct ServiceSession {Json config;Json common;Json identity;std::string playlist;std::map<int,Catalog> channels;std::vector<int> live_categories;
+    // Bootstrap sessions can be renewed in place; empty for sessions that cannot.
+    std::string config_path;std::mutex lock;std::chrono::steady_clock::time_point started{};};
 struct CurlScope {
     bool ready=curl_global_init(CURL_GLOBAL_DEFAULT)==CURLE_OK;
     ~CurlScope(){if(ready)curl_global_cleanup();}
 };
-static bool api_post(const Json& config,const Json& common,const char* route,Json payload,Json& data,std::string& status) {
+static bool api_post(const Json& config,const Json& common,const char* route,Json payload,Json& data,std::string& status,std::string* code_out=nullptr) {
         for(auto it=common.begin();it!=common.end();++it)payload[it.key()]=it.value();
         std::string encoded;if(!encode_request(payload.dump(),text(config,"key_base64"),encoded)){status="No se pudo preparar la solicitud.";return false;}
-        std::string body,error;bool connected=false;size_t attempts=0;
-        for(const auto& h:config["portal_hosts"]){
-            if(!h.is_string()||attempts++>=2)break;
-            std::string base=h.get<std::string>();if(base.rfind("https://",0)!=0)base="https://"+base;
+        std::string body,error;bool connected=false;
+        // The host that answered last goes first; then the configured order, at most 4 hosts.
+        static std::mutex preferred_mutex;static std::string preferred;
+        std::vector<std::string> order;
+        {std::lock_guard<std::mutex> hold(preferred_mutex);if(!preferred.empty())order.push_back(preferred);}
+        for(const auto& h:config["portal_hosts"])
+            if(h.is_string()&&std::find(order.begin(),order.end(),h.get<std::string>())==order.end())order.push_back(h.get<std::string>());
+        // Portal mirrors (checked 2026-12-21); installations keep their old service.json, so they live here too.
+        static const char* const mirrors[]={"edastu.udigkkrc.com","brkhzs.udigkkrc.com","ftmrmy.jdfey0cd.com","eajmnp.hcgv1dt8.com",
+            "hinumz.a878kkoyc.com","krdwvd.swcaw7qx.com","osuhk.m3x8o50te.com","oogoy.f30c96w8.com"};
+        for(const char* m:mirrors)if(std::find(order.begin(),order.end(),m)==order.end())order.push_back(m);
+        size_t attempts=0;
+        for(const auto& host:order){
+            if(attempts++>=4)break;
+            std::string base=host;if(base.rfind("https://",0)!=0)base="https://"+base;
             while(!base.empty()&&base.back()=='/')base.pop_back();
-            if(request(base+route,&encoded,config,body,error)){connected=true;break;}
+            if(request(base+route,&encoded,config,body,error)){
+                connected=true;{std::lock_guard<std::mutex> hold(preferred_mutex);preferred=host;}
+                if(attempts>1)trace("portal:host_fallback");
+                break;
+            }
         }
         if(!connected){status=error.empty()?"Sin servidor configurado.":error;return false;}
         Json response=Json::parse(body,nullptr,false);
         if(!response.is_object()){status="Respuesta del servicio no reconocida.";return false;}
         const std::string code=text(response,"returnCode","desconocido");
+        if(code_out)*code_out=code;
         if(code!="0"){
             if(code=="portal100024")status="Restriccion regional del servicio (portal100024).";
             else if(code=="portal200001")status="El servicio indica version fuera de servicio (portal200001).";
@@ -215,6 +233,7 @@ static Json identity(const ServiceSession& s) {
     return {{"userId",text(s.identity,"userId")},{"userToken",text(s.identity,"userToken")},
             {"portalCode",text(s.common,"portalCode")}};
 }
+static bool session_post(ServiceSession& s,const char* route,Json payload,Json& data,std::string& status);
 
 static std::string query_value(const std::string& input,const std::string& key) {
     size_t start=input.find('?');start=start==std::string::npos?0:start+1;
@@ -254,7 +273,7 @@ static SourceResult resolve_ranger(const std::shared_ptr<ServiceSession>& s,Rang
         {"encMediaSupported",1},{"liveCodeList",Json::array({text(s->common,"portalCode")+"_live"})},
         {"appParams",""},{"pipFlag","0"}});
     Json metadata;
-    if(!api_post(s->config,s->common,"/api/portalCore/v15/getSlbInfo",payload,metadata,out.status))return out;
+    if(!session_post(*s,"/api/portalCore/v15/getSlbInfo",payload,metadata,out.status))return out;
     if(text(metadata,"error_code")!="0"){out.status="Ranger: el servicio rechazo la configuracion CDN.";return out;}
     const auto cdns=metadata.find("cdn_list");
     if(cdns==metadata.end()||!cdns->is_array()){out.status="Ranger: no se recibieron servidores CDN.";return out;}
@@ -349,17 +368,126 @@ static SourceResult resolve_ranger(const std::shared_ptr<ServiceSession>& s,Rang
     out.status="Ranger: no hay una ruta CDN compatible con la licencia de esta fuente.";return out;
 }
 
+static bool fill_random(unsigned char* bytes,size_t size){
+#ifdef __SWITCH__
+    randomGet(bytes,size);
+#else
+    std::random_device random;for(size_t i=0;i<size;++i)bytes[i]=static_cast<unsigned char>(random());
+#endif
+    return true;
+}
+static std::string state_path_for(const std::string& path){
+    return path.substr(0,path.find_last_of("/\\")+1)+"device_state.json";
+}
+static bool write_text_file(const std::string& path,const std::string& data){
+    const auto temp=path+".tmp";
+    {std::ofstream f(temp,std::ios::binary|std::ios::trunc);f.write(data.data(),data.size());f.flush();if(!f)return false;}
+    std::remove(path.c_str());
+    if(std::rename(temp.c_str(),path.c_str())==0)return true;
+    std::ofstream f(path,std::ios::binary|std::ios::trunc);f.write(data.data(),data.size());f.flush();
+    std::remove(temp.c_str());return static_cast<bool>(f);
+}
+// The portal can stop accepting one installation identity (portal200001) while the same
+// build works on other consoles. A new identity replaces only the device fields of
+// service.json and device_state.json; favourites and history live in other files.
+static bool renew_identity(Json& config,const std::string& path){
+    unsigned char random[22]{};if(!fill_random(random,sizeof random))return false;
+    const char* hex="0123456789abcdef";std::string serial,device;
+    for(size_t i=0;i<16;++i){serial+=hex[random[i]>>4];serial+=hex[random[i]&15];}
+    random[16]=(random[16]&0xfe)|0x02;
+    for(size_t i=16;i<22;++i){if(i>16)device+=':';device+=hex[random[i]>>4];device+=hex[random[i]&15];}
+    Json updated=config;updated["installation_serial"]=serial;updated["device_id"]=device;
+    if(!write_text_file(path,updated.dump(2)+"\n"))return false;
+    if(!write_text_file(state_path_for(path),"{}\n"))return false;
+    config=std::move(updated);return true;
+}
+static bool activate_once(const Json& config,const std::string& path,Json& common,Json& session,std::string& status,std::string& code){
+    const std::string state_path=state_path_for(path);
+    Json state=Json::object();
+    {std::ifstream previous(state_path);if(previous){std::string saved((std::istreambuf_iterator<char>(previous)),{});
+        Json parsed=Json::parse(saved,nullptr,false);if(parsed.is_object())state=std::move(parsed);}}
+    unsigned open_count=0;
+    auto counter=state.find("open_count");
+    if(counter!=state.end()&&counter->is_number_unsigned())open_count=std::min(counter->get<unsigned>(),2147483646u)+1;
+    common={{"loginType",text(config,"login_type","2")},{"appLanguage",text(config,"language","es")},
+        {"apkVersion",text(config,"apk_version")},{"sysVersion","Horizon"},{"appId",text(config,"app_id")},
+        {"hardwareInfo","Tegra X1"},{"model","Nintendo Switch"},{"product","Horizon homebrew"},
+        {"cpu","arm64-v8a"},{"B29",""},{"reserve1",text(config,"device_id")},{"portalCode",""},
+        {"deviceToken",""},{"sn",text(state,"sn")},{"drmId",""},{"sdkVer",0}};
+    auto post=[&](const char* route,Json payload,Json& data){
+        return api_post(config,common,route,std::move(payload),data,status,&code);
+    };
+    Json device={{"androidId",""},{"wifiMac",text(config,"device_id")},{"etheMac",""},
+        {"serialNumber",text(config,"installation_serial")},{"diskInfo",""},{"ramSize",""},
+        {"romSize",""},{"gatewayMac",""},{"cpuId",""},{"display","Horizon"},
+        {"brand","Nintendo"},{"verId","Horizon"},{"cpuAbi","arm64-v8a"},{"hardware","Tegra X1"},
+        {"manufacturer","Nintendo"},{"fingerprint",""},{"host",""},{"device","Nintendo Switch"},
+        {"board","nx"},{"tags","homebrew"}};
+    Json token_data;
+    if(!post("/api/portalCore/v3/snToken",device,token_data)){trace("bootstrap:sntoken_failed");return false;}
+    const std::string token=text(token_data,"snToken");const bool existing=text(token_data,"isNew")=="1";
+    std::string serial=existing?text(token_data,"sn"):"";
+    if(serial.empty())serial=derive_device_serial(token,text(config,"password_salt"));
+    if(serial.empty()){status="El servicio no entrego identidad del dispositivo.";return false;}
+    state["sn"]=serial;state["open_count"]=open_count;
+    {std::ofstream saved(state_path,std::ios::trunc);saved<<state.dump(2);saved.flush();
+        if(!saved){status="No se pudo guardar la identidad de esta instalacion.";return false;}}
+    common["sn"]=serial;
+    Json activation={{"snToken",existing?"":token},{"authVersion",""},{"authCode",""},{"preCode",nullptr},
+        {"macAddr",text(config,"device_id")},{"reserve1",text(config,"device_id")},
+        {"openNum",open_count},{"channel","default"},{"matadata",""},{"signdata",""}};
+    Json activated;if(!post("/api/portalCore/v8/active",activation,activated)){trace("bootstrap:active_failed");return false;}
+    auto portals=activated.find("portalCodeList");
+    if(text(activated,"userId").empty()||text(activated,"userToken").empty()||portals==activated.end()||!portals->is_array()||portals->empty()||text(portals->front(),"portalCode").empty()){
+        status="Activacion sin sesion completa. No se recibieron permisos del servicio.";return false;
+    }
+    common["portalCode"]=text(portals->front(),"portalCode");
+    session=std::move(activated);return true;
+}
+// Device activation (snToken + v8/active). On portal200001 the identity is renewed once.
+static bool activate(Json& config,const std::string& path,Json& common,Json& session,std::string& status){
+    for(int round=0;round<2;++round){
+        std::string code;
+        if(activate_once(config,path,common,session,status,code))return true;
+        if(code!="portal200001"||round>0)return false;
+        trace("bootstrap:identity_renew");
+        if(!renew_identity(config,path)){status="No se pudo renovar la identidad de esta instalacion.";return false;}
+    }
+    return false;
+}
+// Codes the Android client treats as a dead session (expired or replaced token).
+static bool session_dead(const std::string& code){
+    for(const char* dead:{"aaa100027","aaa100028","aaa100080","aaa100082","aaa100083"})if(code==dead)return true;
+    return false;
+}
+// Caller holds s.lock. Repeats the device activation to get a fresh userId/userToken.
+static bool renew_session(ServiceSession& s,std::string& status){
+    if(s.config_path.empty())return false;
+    Json config=s.config,common,session;
+    if(!activate(config,s.config_path,common,session,status)){trace("session:renew_failed");return false;}
+    s.config=std::move(config);s.common=std::move(common);s.identity=std::move(session);
+    s.playlist=text(s.identity,"playlistUrl");
+    s.started=std::chrono::steady_clock::now();trace("session:renewed");return true;
+}
+static bool session_post(ServiceSession& s,const char* route,Json payload,Json& data,std::string& status){
+    const bool bound=payload.contains("userToken");
+    Json config,common;
+    {std::lock_guard<std::mutex> hold(s.lock);
+        // Renew before the portal expires it; on failure the current session is still tried.
+        if(!s.config_path.empty()&&std::chrono::steady_clock::now()-s.started>std::chrono::hours(6)){std::string ignored;if(!renew_session(s,ignored))s.started=std::chrono::steady_clock::now()-std::chrono::hours(5);}
+        config=s.config;common=s.common;if(bound)payload.update(identity(s));}
+    std::string code;
+    if(api_post(config,common,route,payload,data,status,&code))return true;
+    if(!session_dead(code))return false;
+    {std::lock_guard<std::mutex> hold(s.lock);
+        trace("session:expired");
+        if(!renew_session(s,status))return false;
+        config=s.config;common=s.common;if(bound)payload.update(identity(s));}
+    return api_post(config,common,route,std::move(payload),data,status);
+}
 LoginAttempt service_bootstrap(const std::string& path) {
     LoginAttempt out;Json config;
-    auto entropy=[](unsigned char* bytes,size_t size){
-#ifdef __SWITCH__
-        randomGet(bytes,size);
-#else
-        std::random_device random;for(size_t i=0;i<size;++i)bytes[i]=static_cast<unsigned char>(random());
-#endif
-        return true;
-    };
-    if(!load_installation(path,config,out.status,entropy))return out;
+    if(!load_installation(path,config,out.status,fill_random))return out;
     if(!config.is_object()||text(config,"installation_serial").empty()||text(config,"password_salt").empty()){
         out.status="Actualiza todos los archivos del paquete.";return out;
     }
@@ -369,49 +497,12 @@ LoginAttempt service_bootstrap(const std::string& path) {
     }
     if(curl_global_init(CURL_GLOBAL_DEFAULT)!=CURLE_OK){out.status="No se pudo iniciar cURL.";return out;}
     struct CurlExit {~CurlExit(){curl_global_cleanup();}} cleanup;
-    const std::string state_path=path.substr(0,path.find_last_of("/\\")+1)+"device_state.json";
-    Json state=Json::object();
-    {std::ifstream previous(state_path);if(previous){std::string saved((std::istreambuf_iterator<char>(previous)),{});
-        Json parsed=Json::parse(saved,nullptr,false);if(parsed.is_object())state=std::move(parsed);}}
-    unsigned open_count=0;
-    auto counter=state.find("open_count");
-    if(counter!=state.end()&&counter->is_number_unsigned())open_count=std::min(counter->get<unsigned>(),2147483646u)+1;
-    Json common={{"loginType",text(config,"login_type","2")},{"appLanguage",text(config,"language","es")},
-        {"apkVersion",text(config,"apk_version")},{"sysVersion","Horizon"},{"appId",text(config,"app_id")},
-        {"hardwareInfo","Tegra X1"},{"model","Nintendo Switch"},{"product","Horizon homebrew"},
-        {"cpu","arm64-v8a"},{"B29",""},{"reserve1",text(config,"device_id")},{"portalCode",""},
-        {"deviceToken",""},{"sn",text(state,"sn")},{"drmId",""},{"sdkVer",0}};
-    auto post=[&](const char* route,Json payload,Json& data){
-        return api_post(config,common,route,std::move(payload),data,out.status);
-    };
-    Json device={{"androidId",""},{"wifiMac",text(config,"device_id")},{"etheMac",""},
-        {"serialNumber",text(config,"installation_serial")},{"diskInfo",""},{"ramSize",""},
-        {"romSize",""},{"gatewayMac",""},{"cpuId",""},{"display","Horizon"},
-        {"brand","Nintendo"},{"verId","Horizon"},{"cpuAbi","arm64-v8a"},{"hardware","Tegra X1"},
-        {"manufacturer","Nintendo"},{"fingerprint",""},{"host",""},{"device","Nintendo Switch"},
-        {"board","nx"},{"tags","homebrew"}};
-    Json token_data;
-    if(!post("/api/portalCore/v3/snToken",device,token_data))return out;
-    const std::string token=text(token_data,"snToken");const bool existing=text(token_data,"isNew")=="1";
-    std::string serial=existing?text(token_data,"sn"):"";
-    if(serial.empty())serial=derive_device_serial(token,text(config,"password_salt"));
-    if(serial.empty()){out.status="El servicio no entrego identidad del dispositivo.";return out;}
-    state["sn"]=serial;state["open_count"]=open_count;
-    {std::ofstream saved(state_path,std::ios::trunc);saved<<state.dump(2);saved.flush();
-        if(!saved){out.status="No se pudo guardar la identidad de esta instalacion.";return out;}}
-    common["sn"]=serial;
-    Json activation={{"snToken",existing?"":token},{"authVersion",""},{"authCode",""},{"preCode",nullptr},
-        {"macAddr",text(config,"device_id")},{"reserve1",text(config,"device_id")},
-        {"openNum",open_count},{"channel","default"},{"matadata",""},{"signdata",""}};
-    Json session;if(!post("/api/portalCore/v8/active",activation,session))return out;
-    auto portals=session.find("portalCodeList");
-    if(text(session,"userId").empty()||text(session,"userToken").empty()||portals==session.end()||!portals->is_array()||portals->empty()||text(portals->front(),"portalCode").empty()){
-        out.status="Activacion sin sesion completa. No se recibieron permisos del servicio.";return out;
-    }
+    Json common,session;
+    if(!activate(config,path,common,session,out.status))return out;
     out.authenticated=true;
     out.session=std::make_shared<ServiceSession>();
     out.session->config=config;out.session->common=common;out.session->identity=session;
-    out.session->common["portalCode"]=text(portals->front(),"portalCode");
+    out.session->config_path=path;out.session->started=std::chrono::steady_clock::now();
     out.session->playlist=text(session,"playlistUrl");
     auto root=service_root(out.session);out.catalog=std::move(root.catalog);
     out.status=root.status;return out;
@@ -490,7 +581,7 @@ BrowseResult service_root(const std::shared_ptr<ServiceSession>& s) {
     payload.update({{"columnId",nullptr},{"specialFlag",nullptr},{"pageNum",1},{"pageSize",1000},
                     {"numDisplay",nullptr},{"isAv1","0"}});
     Json root;
-    if(!api_post(s->config,s->common,"/api/portalCore/v3/getColumnContents",payload,root,out.status))return out;
+    if(!session_post(*s,"/api/portalCore/v3/getColumnContents",payload,root,out.status))return out;
     auto children=root.find("childColumnList");
     if(children==root.end()||!children->is_array()){out.status="Catalogo: respuesta sin categorias reconocidas.";return out;}
     s->live_categories.clear();
@@ -500,7 +591,7 @@ BrowseResult service_root(const std::shared_ptr<ServiceSession>& s) {
     if(live>=0){
         payload["columnId"]=live;payload["specialFlag"]="0";
         Json categories;
-        if(!api_post(s->config,s->common,"/api/portalCore/v3/getColumnContents",payload,categories,out.status))return out;
+        if(!session_post(*s,"/api/portalCore/v3/getColumnContents",payload,categories,out.status))return out;
         children=categories.find("childColumnList");
         if(children==categories.end()||!children->is_array()){out.status="TV: respuesta sin categorias reconocidas.";return out;}
         for(const auto& item:*children) {
@@ -532,7 +623,7 @@ BrowseResult service_channels(const std::shared_ptr<ServiceSession>& s,int id) {
     const auto cached=s->channels.find(id);if(cached!=s->channels.end()){out.ok=true;out.catalog=cached->second;out.status="Canales cargados.";return out;}
     Json payload=identity(*s);
     payload.update({{"columnId",id},{"dataVersion",""},{"pageSize",3000},{"pageNum",1},{"expireTimeStr",""}});
-    Json data;if(!api_post(s->config,s->common,"/api/portalCore/v6/getLiveData",payload,data,out.status))return out;
+    Json data;if(!session_post(*s,"/api/portalCore/v6/getLiveData",payload,data,out.status))return out;
     auto channels=data.find("channelList");
     if(channels==data.end()||!channels->is_array()){out.status="TV: respuesta sin canales reconocidos.";return out;}
     for(const auto& item:*channels) {
@@ -557,7 +648,7 @@ SourceResult service_source(const std::shared_ptr<ServiceSession>& s,const Entry
     if(!s||e.kind!=EntryKind::Channel||e.channel_code.empty()){out.status="Canal sin sesion valida.";return out;}
     CurlScope curl;if(!curl.ready){out.status="No se pudo iniciar cURL.";return out;}
     Json payload=identity(*s);payload.update({{"type","1"},{"columnId",nullptr},{"channelCode",e.channel_code}});
-    Json data;if(!api_post(s->config,s->common,"/api/portalCore/v4/startPlayLive",payload,data,out.status))return out;
+    Json data;if(!session_post(*s,"/api/portalCore/v4/startPlayLive",payload,data,out.status))return out;
     const auto addresses=data.find("liveAddressList");
     if(addresses!=data.end()&&addresses->is_array())for(size_t i=0;i<addresses->size();++i)
         out.variants.push_back("Fuente "+std::to_string(i+1));
@@ -600,7 +691,7 @@ BrowseResult service_search(const std::shared_ptr<ServiceSession>& s,const std::
     CurlScope curl;if(!curl.ready){out.status="No se pudo iniciar cURL.";return out;}
     Json payload=identity(*s);payload.update({{"columnId","-1"},{"value",query},{"type","1"},
         {"pageSize",100},{"pageNum",page},{"filter",""}});
-    Json data;if(!api_post(s->config,s->common,"/api/portalCore/v3/searchByName",payload,data,out.status))return out;
+    Json data;if(!session_post(*s,"/api/portalCore/v3/searchByName",payload,data,out.status))return out;
     const auto groups=data.find("searchItemList");
     if(groups==data.end()||!groups->is_array()){out.status="Busqueda: formato de resultados no reconocido.";return out;}
     size_t received=0;
@@ -638,7 +729,7 @@ static BrowseResult vod_list(const std::shared_ptr<ServiceSession>& s,const Entr
     BrowseResult out;Json payload=identity(*s);
     payload.update({{"columnId",e.column_id},{"columnType","2"},{"pageSize",24},
         {"pageNum",e.page},{"numDisplay",24},{"encryptVersion",0}});
-    Json data;if(!api_post(s->config,s->common,"/api/portalCore/v3/getShelveData",payload,data,out.status))return out;
+    Json data;if(!session_post(*s,"/api/portalCore/v3/getShelveData",payload,data,out.status))return out;
     const auto list=data.find("assetList");if(list==data.end()||!list->is_array()){
         out.status="Catalogo VOD: respuesta sin titulos reconocidos.";return out;}
     append_assets(*list,out.catalog,e.column_id,e.program_type);
@@ -660,7 +751,7 @@ BrowseResult service_browse(const std::shared_ptr<ServiceSession>& s,const Entry
         if(e.column_id<0){out.status="Categoria VOD sin identificador valido.";return out;}
         Json payload=identity(*s);payload.update({{"columnId",e.column_id},{"specialFlag","0"},{"pageNum",1},
             {"pageSize",1000},{"numDisplay",nullptr},{"isAv1","0"}});
-        Json data;if(!api_post(s->config,s->common,"/api/portalCore/v3/getColumnContents",payload,data,out.status))return out;
+        Json data;if(!session_post(*s,"/api/portalCore/v3/getColumnContents",payload,data,out.status))return out;
         const auto list=data.find("childColumnList");
         if(list==data.end()||!list->is_array()){out.status="VOD: respuesta de categorias no reconocida.";return out;}
         for(const auto& item:*list){const int id=column_id(item);if(id<0||protected_item(item)){
@@ -678,7 +769,7 @@ BrowseResult service_browse(const std::shared_ptr<ServiceSession>& s,const Entry
     }
     Json payload=identity(*s);payload.update({{"contentId",e.content_id},{"type",e.program_type},
         {"sortType","0"},{"language",text(s->config,"language","es")},{"macAddr",text(s->config,"device_id")}});
-    Json data;if(!api_post(s->config,s->common,"/api/portalCore/v4/getItemData",payload,data,out.status))return out;
+    Json data;if(!session_post(*s,"/api/portalCore/v4/getItemData",payload,data,out.status))return out;
     const auto asset=data.find("assetData");
     if(asset==data.end()||!asset->is_object()){out.status="Titulo sin ficha reconocida.";return out;}
     if(protected_item(*asset)){out.status="Titulo restringido: control de PIN pendiente.";return out;}
@@ -749,7 +840,7 @@ static SourceResult vod_source(const std::shared_ptr<ServiceSession>& s,const En
     Json payload=identity(*s);payload.update({{"columnId",-1},{"contentId",e.content_id},
         {"seriesContentId",e.series_id.empty()?Json(nullptr):Json(e.series_id)},{"type","1"},
         {"startTime",0},{"authType",nullptr},{"episodeNumberList",nullptr}});
-    Json data;if(!api_post(s->config,s->common,"/api/portalCore/v10/startPlayVOD",payload,data,out.status))return out;
+    Json data;if(!session_post(*s,"/api/portalCore/v10/startPlayVOD",payload,data,out.status))return out;
     const auto episodes=data.find("episodeList");
     if(episodes==data.end()||!episodes->is_array()){out.status="Video autorizado sin fuentes reconocidas.";return out;}
     struct Candidate {std::string code,license,tag,label;};std::vector<Candidate> candidates;
