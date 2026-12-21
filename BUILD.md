@@ -179,3 +179,15 @@ headers, rechazo HTTP403 diagnosticado y peticion Live firmada; todo en localhos
 argumento opcional de video MPEG-TS. Se puede convertir el demo H264/AAC:
 ffmpeg -i test.mp4 -c copy -bsf:v h264_mp4toannexb -f mpegts test.ts
 La prueba mantiene la URI de autorizacion distinta de la ruta del medio.
+
+## Aviso "version fuera de servicio" (portal200001), diciembre 2026
+
+- El codigo sale de la primera peticion del arranque (`/api/portalCore/v3/snToken`).
+  No depende de la version de XuperTV NX: el servicio recibe `apk_version` de service.json.
+- La app Android 4.35.2 (`com.android.msandroid`, versionCode 43502) conserva los mismos
+  `portal_hosts`, `key_base64`, `app_id` y `password_salt` que service.template.json.
+- Con `apk_version` 43404, 49920 y 43502 el servicio respondio igual, por lo que no basta con
+  cambiar el numero. La app nueva podria exigir `signdata`/`matadata`, que este cliente envia vacios.
+- El aviso ya aparecio en el issue #7 de la repo original y despues volvio a funcionar sin cambios,
+  asi que puede ser temporal del servicio.
+- El APK 5.2.0 (`com.android.mgstv`) viene protegido (DexHelper) y configure_from_apk.py no lo lee.

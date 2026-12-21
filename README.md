@@ -1,7 +1,7 @@
 # XuperTV NX
 
 Cliente homebrew nativo para Nintendo Switch. Proyecto comunitario en C++17,
-libnx, SDL2 y libmpv. Version del codigo: **2.0.0**.
+libnx, SDL2 y libmpv. Version del codigo: **2.0.1**.
 
 ## Descargar para usar en Switch
 
