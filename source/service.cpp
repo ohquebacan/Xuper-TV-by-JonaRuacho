@@ -120,12 +120,15 @@ LoginAttempt service_login(const std::string& path,const std::string& username,c
     if(hosts==config.end()||!hosts->is_array()||hosts->empty()||key.empty()){out.status="Configuracion del servicio incompleta.";return out;}
     std::string prepared;
     if(!prepare_password(password,text(config,"password_salt"),text(config,"password_aes_key"),prepared)) {
+    const time_t login_time=std::time(nullptr);
+    const std::string login_metadata=calculate_metadata_login(username,login_time);
+    const std::string login_signature=calculate_signature_login(username,text(config,"device_id"),login_time,text(config,"password_salt"));
         out.status="Actualiza service.json del paquete 0.3; no se pudo preparar la clave.";return out;
     }
     Json payload={ {"accountType",account_type(username)},{"userName",username},
         {"password",prepared},{"type","1"},{"macAddr",text(config,"device_id")},
         {"areaCode",""},{"verificationCode",""},{"verificationToken",""},
-        {"matadata",""},{"signdata",""},{"channel","default"},
+        {"matadata",login_metadata},{"signdata",login_signature},{"channel","default"},
         {"loginType",text(config,"login_type","2")},{"appLanguage",text(config,"language","es")},
         {"apkVersion",text(config,"apk_version")},{"sysVersion","Horizon"},
         {"appId",text(config,"app_id")},{"hardwareInfo","Tegra X1"},
@@ -400,9 +403,12 @@ LoginAttempt service_bootstrap(const std::string& path) {
     {std::ofstream saved(state_path,std::ios::trunc);saved<<state.dump(2);saved.flush();
         if(!saved){out.status="No se pudo guardar la identidad de esta instalacion.";return out;}}
     common["sn"]=serial;
+    const time_t now=std::time(nullptr);
+    const std::string metadata=calculate_metadata(text(config,"device_id"),open_count,now);
+    const std::string signature=calculate_signature(token,text(config,"device_id"),open_count,now,text(config,"password_salt"));
     Json activation={{"snToken",existing?"":token},{"authVersion",""},{"authCode",""},{"preCode",nullptr},
         {"macAddr",text(config,"device_id")},{"reserve1",text(config,"device_id")},
-        {"openNum",open_count},{"channel","default"},{"matadata",""},{"signdata",""}};
+        {"openNum",open_count},{"channel","default"},{"matadata",metadata},{"signdata",signature}};
     Json session;if(!post("/api/portalCore/v8/active",activation,session))return out;
     auto portals=session.find("portalCodeList");
     if(text(session,"userId").empty()||text(session,"userToken").empty()||portals==session.end()||!portals->is_array()||portals->empty()||text(portals->front(),"portalCode").empty()){

@@ -2,10 +2,13 @@
 #include <mbedtls/des.h>
 #include <mbedtls/base64.h>
 #include <mbedtls/md5.h>
+#include <mbedtls/sha256.h>
 #include <mbedtls/aes.h>
 #include <algorithm>
 #include <vector>
 #include <array>
+#include <ctime>
+#include <sstream>
 
 namespace xs {
 std::string derive_device_serial(const std::string& token,const std::string& salt) {
@@ -101,5 +104,45 @@ bool decode_response_data(const std::string& encoded,const std::string& key,std:
     const auto pad=bytes.back();if(pad==0||pad>8||pad>bytes.size())return false;
     for(size_t i=bytes.size()-pad;i<bytes.size();++i)if(bytes[i]!=pad)return false;
     plain.assign(bytes.begin(),bytes.end()-pad);return true;
+}
+std::string calculate_metadata(const std::string& device_id,unsigned open_count,time_t timestamp) {
+    std::ostringstream oss;
+    oss << "{\"deviceId\":\"" << device_id << "\",\"timestamp\":" << timestamp << ",\"openCount\":" << open_count << "}";
+    const std::string json=oss.str();
+    std::vector<unsigned char> encoded(((json.size()+2)/3)*4+1);
+    size_t written=0;
+    if(mbedtls_base64_encode(encoded.data(),encoded.size(),&written,reinterpret_cast<const unsigned char*>(json.data()),json.size()))return {};
+    return std::string(reinterpret_cast<char*>(encoded.data()),written);
+}
+std::string calculate_signature(const std::string& sntoken,const std::string& device_id,unsigned open_count,time_t timestamp,const std::string& salt) {
+    std::ostringstream oss;
+    oss << sntoken << device_id << timestamp << open_count << salt;
+    const std::string to_hash=oss.str();
+    unsigned char digest[32];
+    if(mbedtls_sha256_ret(reinterpret_cast<const unsigned char*>(to_hash.data()),to_hash.size(),digest,0))return {};
+    std::string result;
+    const char* hex="0123456789abcdef";
+    for(size_t i=0;i<32;++i){result+=hex[digest[i]>>4];result+=hex[digest[i]&15];}
+    return result;
+}
+std::string calculate_metadata_login(const std::string& username,time_t timestamp) {
+    std::ostringstream oss;
+    oss << "{\"username\":\"" << username << "\",\"timestamp\":" << timestamp << "}";
+    const std::string json=oss.str();
+    std::vector<unsigned char> encoded(((json.size()+2)/3)*4+1);
+    size_t written=0;
+    if(mbedtls_base64_encode(encoded.data(),encoded.size(),&written,reinterpret_cast<const unsigned char*>(json.data()),json.size()))return {};
+    return std::string(reinterpret_cast<char*>(encoded.data()),written);
+}
+std::string calculate_signature_login(const std::string& username,const std::string& device_id,time_t timestamp,const std::string& salt) {
+    std::ostringstream oss;
+    oss << username << device_id << timestamp << salt;
+    const std::string to_hash=oss.str();
+    unsigned char digest[32];
+    if(mbedtls_sha256_ret(reinterpret_cast<const unsigned char*>(to_hash.data()),to_hash.size(),digest,0))return {};
+    std::string result;
+    const char* hex="0123456789abcdef";
+    for(size_t i=0;i<32;++i){result+=hex[digest[i]>>4];result+=hex[digest[i]&15];}
+    return result;
 }
 }
