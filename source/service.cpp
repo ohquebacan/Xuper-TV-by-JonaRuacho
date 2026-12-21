@@ -394,7 +394,8 @@ LoginAttempt service_bootstrap(const std::string& path) {
         {"manufacturer","Nintendo"},{"fingerprint",""},{"host",""},{"device","Nintendo Switch"},
         {"board","nx"},{"tags","homebrew"}};
     Json token_data;
-    if(!post("/api/portalCore/v3/snToken",device,token_data))return out;
+    if(!post("/api/portalCore/v3/snToken",device,token_data)){trace("bootstrap:sntoken_failed");return out;}
+    trace("bootstrap:sntoken_ok");
     const std::string token=text(token_data,"snToken");const bool existing=text(token_data,"isNew")=="1";
     std::string serial=existing?text(token_data,"sn"):"";
     if(serial.empty())serial=derive_device_serial(token,text(config,"password_salt"));
@@ -409,7 +410,9 @@ LoginAttempt service_bootstrap(const std::string& path) {
     Json activation={{"snToken",existing?"":token},{"authVersion",""},{"authCode",""},{"preCode",nullptr},
         {"macAddr",text(config,"device_id")},{"reserve1",text(config,"device_id")},
         {"openNum",open_count},{"channel","default"},{"matadata",metadata},{"signdata",signature}};
-    Json session;if(!post("/api/portalCore/v8/active",activation,session))return out;
+    trace("bootstrap:active_begin");
+    Json session;if(!post("/api/portalCore/v8/active",activation,session)){trace("bootstrap:active_failed");return out;}
+    trace("bootstrap:active_ok");
     auto portals=session.find("portalCodeList");
     if(text(session,"userId").empty()||text(session,"userToken").empty()||portals==session.end()||!portals->is_array()||portals->empty()||text(portals->front(),"portalCode").empty()){
         out.status="Activacion sin sesion completa. No se recibieron permisos del servicio.";return out;
