@@ -78,11 +78,18 @@ static bool request(const std::string& url,const std::string* post,const Json& c
     if(!ca.empty())curl_easy_setopt(curl,CURLOPT_CAINFO,ca.c_str());
     if(post) {
         headers=curl_slist_append(headers,"Content-Type: application/json;charset=utf-8");
+        // Same identity headers as the Android client: a fresh trace id per request and
+        // X-Client-Meta = md5(trace + client_meta_salt). Optional; empty values are not sent.
+        const std::string meta_salt=text(config,"client_meta_salt");
+        const std::string trace_id=meta_salt.empty()?std::string():random_uuid();
         for(const auto& pair:{std::pair<const char*,std::string>{"apk",text(config,"app_id")},
-                             {"apkVer",text(config,"apk_version")},{"spkgVer","Horizon homebrew"}}) {
-            if(pair.second.find_first_of("\r\n")==std::string::npos)
+                             {"apkVer",text(config,"apk_version")},{"spkgVer",text(config,"spkg_version","Horizon homebrew")},
+                             {"X-Request-Trace",trace_id},{"X-Client-Meta",trace_id.empty()?std::string():md5_hex(trace_id+meta_salt)}}) {
+            if(!pair.second.empty()&&pair.second.find_first_of("\r\n")==std::string::npos)
                 headers=curl_slist_append(headers,(std::string(pair.first)+": "+pair.second).c_str());
         }
+        const std::string agent=text(config,"user_agent");
+        if(!agent.empty()&&agent.find_first_of("\r\n")==std::string::npos)curl_easy_setopt(curl,CURLOPT_USERAGENT,agent.c_str());
         curl_easy_setopt(curl,CURLOPT_POSTFIELDS,post->data());
         curl_easy_setopt(curl,CURLOPT_POSTFIELDSIZE_LARGE,static_cast<curl_off_t>(post->size()));
     }
@@ -126,15 +133,12 @@ LoginAttempt service_login(const std::string& path,const std::string& username,c
     if(!prepare_password(password,text(config,"password_salt"),text(config,"password_aes_key"),prepared)) {
         out.status="Actualiza service.json del paquete 0.3; no se pudo preparar la clave.";return out;
     }
-    const time_t login_time=std::time(nullptr);
-    const std::string login_metadata=calculate_metadata_login(username,login_time);
-    const std::string login_signature=calculate_signature_login(username,text(config,"device_id"),login_time,text(config,"password_salt"));
     Json payload={ {"accountType",account_type(username)},{"userName",username},
         {"password",prepared},{"type","1"},{"macAddr",text(config,"device_id")},
         {"areaCode",""},{"verificationCode",""},{"verificationToken",""},
-        {"matadata",login_metadata},{"signdata",login_signature},{"channel","default"},
+        {"matadata",""},{"signdata",""},{"channel","default"},
         {"loginType",text(config,"login_type","2")},{"appLanguage",text(config,"language","es")},
-        {"apkVersion",text(config,"apk_version")},{"sysVersion","Horizon"},
+        {"apkVersion",text(config,"apk_version")},{"sysVersion",text(config,"spkg_version","Horizon")},
         {"appId",text(config,"app_id")},{"hardwareInfo","Tegra X1"},
         {"model","Nintendo Switch"},{"product","Horizon homebrew"},{"cpu","arm64-v8a"},
         {"B29",""},{"reserve1",""},{"portalCode",""},{"deviceToken",""},
@@ -384,22 +388,19 @@ LoginAttempt service_bootstrap(const std::string& path) {
     auto counter=state.find("open_count");
     if(counter!=state.end()&&counter->is_number_unsigned())open_count=std::min(counter->get<unsigned>(),2147483646u)+1;
     Json common={{"loginType",text(config,"login_type","2")},{"appLanguage",text(config,"language","es")},
-        {"apkVersion",text(config,"apk_version")},{"sysVersion","Horizon"},{"appId",text(config,"app_id")},
+        {"apkVersion",text(config,"apk_version")},{"sysVersion",text(config,"spkg_version","Horizon")},{"appId",text(config,"app_id")},
         {"hardwareInfo","Tegra X1"},{"model","Nintendo Switch"},{"product","Horizon homebrew"},
         {"cpu","arm64-v8a"},{"B29",""},{"reserve1",text(config,"device_id")},{"portalCode",""},
         {"deviceToken",""},{"sn",text(state,"sn")},{"drmId",""},{"sdkVer",0}};
     auto post=[&](const char* route,Json payload,Json& data){
         return api_post(config,common,route,std::move(payload),data,out.status);
     };
-    const time_t sn_now=std::time(nullptr);
-    const std::string sn_metadata=calculate_metadata(text(config,"device_id"),open_count,sn_now);
-    const std::string sn_signature=calculate_signature(text(config,"installation_serial"),text(config,"device_id"),open_count,sn_now,text(config,"password_salt"));
     Json device={{"androidId",""},{"wifiMac",text(config,"device_id")},{"etheMac",""},
         {"serialNumber",text(config,"installation_serial")},{"diskInfo",""},{"ramSize",""},
         {"romSize",""},{"gatewayMac",""},{"cpuId",""},{"display","Horizon"},
         {"brand","Nintendo"},{"verId","Horizon"},{"cpuAbi","arm64-v8a"},{"hardware","Tegra X1"},
         {"manufacturer","Nintendo"},{"fingerprint",""},{"host",""},{"device","Nintendo Switch"},
-        {"board","nx"},{"tags","homebrew"},{"matadata",sn_metadata},{"signdata",sn_signature}};
+        {"board","nx"},{"tags","homebrew"}};
     Json token_data;
     if(!post("/api/portalCore/v3/snToken",device,token_data)){trace("bootstrap:sntoken_failed");return out;}
     trace("bootstrap:sntoken_ok");
@@ -411,12 +412,9 @@ LoginAttempt service_bootstrap(const std::string& path) {
     {std::ofstream saved(state_path,std::ios::trunc);saved<<state.dump(2);saved.flush();
         if(!saved){out.status="No se pudo guardar la identidad de esta instalacion.";return out;}}
     common["sn"]=serial;
-    const time_t now=std::time(nullptr);
-    const std::string metadata=calculate_metadata(text(config,"device_id"),open_count,now);
-    const std::string signature=calculate_signature(token,text(config,"device_id"),open_count,now,text(config,"password_salt"));
     Json activation={{"snToken",existing?"":token},{"authVersion",""},{"authCode",""},{"preCode",nullptr},
         {"macAddr",text(config,"device_id")},{"reserve1",text(config,"device_id")},
-        {"openNum",open_count},{"channel","default"},{"matadata",metadata},{"signdata",signature}};
+        {"openNum",open_count},{"channel","default"},{"matadata",""},{"signdata",""}};
     trace("bootstrap:active_begin");
     Json session;if(!post("/api/portalCore/v8/active",activation,session)){trace("bootstrap:active_failed");return out;}
     trace("bootstrap:active_ok");
