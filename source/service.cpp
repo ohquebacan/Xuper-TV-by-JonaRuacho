@@ -387,12 +387,15 @@ LoginAttempt service_bootstrap(const std::string& path) {
     auto post=[&](const char* route,Json payload,Json& data){
         return api_post(config,common,route,std::move(payload),data,out.status);
     };
+    const time_t sn_now=std::time(nullptr);
+    const std::string sn_metadata=calculate_metadata(text(config,"device_id"),open_count,sn_now);
+    const std::string sn_signature=calculate_signature(text(config,"installation_serial"),text(config,"device_id"),open_count,sn_now,text(config,"password_salt"));
     Json device={{"androidId",""},{"wifiMac",text(config,"device_id")},{"etheMac",""},
         {"serialNumber",text(config,"installation_serial")},{"diskInfo",""},{"ramSize",""},
         {"romSize",""},{"gatewayMac",""},{"cpuId",""},{"display","Horizon"},
         {"brand","Nintendo"},{"verId","Horizon"},{"cpuAbi","arm64-v8a"},{"hardware","Tegra X1"},
         {"manufacturer","Nintendo"},{"fingerprint",""},{"host",""},{"device","Nintendo Switch"},
-        {"board","nx"},{"tags","homebrew"}};
+        {"board","nx"},{"tags","homebrew"},{"matadata",sn_metadata},{"signdata",sn_signature}};
     Json token_data;
     if(!post("/api/portalCore/v3/snToken",device,token_data)){trace("bootstrap:sntoken_failed");return out;}
     trace("bootstrap:sntoken_ok");
