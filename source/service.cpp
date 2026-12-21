@@ -120,11 +120,11 @@ LoginAttempt service_login(const std::string& path,const std::string& username,c
     if(hosts==config.end()||!hosts->is_array()||hosts->empty()||key.empty()){out.status="Configuracion del servicio incompleta.";return out;}
     std::string prepared;
     if(!prepare_password(password,text(config,"password_salt"),text(config,"password_aes_key"),prepared)) {
+        out.status="Actualiza service.json del paquete 0.3; no se pudo preparar la clave.";return out;
+    }
     const time_t login_time=std::time(nullptr);
     const std::string login_metadata=calculate_metadata_login(username,login_time);
     const std::string login_signature=calculate_signature_login(username,text(config,"device_id"),login_time,text(config,"password_salt"));
-        out.status="Actualiza service.json del paquete 0.3; no se pudo preparar la clave.";return out;
-    }
     Json payload={ {"accountType",account_type(username)},{"userName",username},
         {"password",prepared},{"type","1"},{"macAddr",text(config,"device_id")},
         {"areaCode",""},{"verificationCode",""},{"verificationToken",""},
